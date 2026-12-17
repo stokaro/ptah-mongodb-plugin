@@ -21,9 +21,15 @@ import (
 const bookkeepingTimeout = 30 * time.Second
 
 // reasonEarlierRun refuses a unit an earlier run left without a confirmed
-// outcome. It is the only reason a write is not run again.
+// outcome.
 const reasonEarlierRun = "an earlier run of this unit has no confirmed outcome, so it is not run again: check what it changed, " +
 	"then delete its record from ptah.checkpoints"
+
+// reasonNotResumable refuses a converging backfill whose earlier run found
+// that its update leaves documents in its filter: resuming it would update
+// them again.
+const reasonNotResumable = "an earlier run of this backfill found documents its update did not take out of its filter, so it is not run again: " +
+	"check what it changed, correct the unit, then delete its record from ptah.checkpoints"
 
 // reasonRecordStays ends the reason of a write whose outcome is unknown.
 const reasonRecordStays = "its record stays in ptah.checkpoints, and a rerun is refused until an operator checks what it changed and deletes the record"
@@ -55,6 +61,9 @@ func runOperation(ctx context.Context, conn *connect.Conn, state *runState, chan
 	if found {
 		if operation.Op != docop.Backfill || !operation.Converges {
 			return unchanged(reasonEarlierRun)
+		}
+		if resumable, set := record.Lookup("resumable").BooleanOK(); set && !resumable {
+			return unchanged(reasonNotResumable)
 		}
 		var resume *bson.RawValue
 		if value, err := record.LookupErr("resumeAfter"); err == nil {

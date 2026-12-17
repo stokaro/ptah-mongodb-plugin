@@ -63,6 +63,11 @@ func runBackfill(ctx context.Context, conn *connect.Conn, state *runState, opera
 		}
 		b.batches++
 		b.modified += written.Modified
+		if operation.Converges {
+			if result, diverged := b.checkConverging(ctx, ids); diverged {
+				return result
+			}
+		}
 		b.after = &ids[len(ids)-1]
 		if !b.save(ctx, bson.D{{Key: "$set", Value: bson.D{
 			{Key: "resumeAfter", Value: *b.after}, {Key: "batches", Value: b.batches}, {Key: "modified", Value: b.modified},
@@ -72,6 +77,36 @@ func runBackfill(ctx context.Context, conn *connect.Conn, state *runState, opera
 		}
 	}
 	return b.finish(ctx)
+}
+
+// reasonDiverged is why a backfill that declares converges stopped after a
+// batch whose documents its filter still matches.
+const reasonDiverged = "documents of the batch still match its filter after the update, so the update does not take a document out of the filter " +
+	"and a resumed or repeated run would apply it again"
+
+// checkConverging checks, after a batch of a converging backfill, that the
+// filter matches none of the batch's documents. A match means the author's
+// converges is false, and a resumed run would update those documents
+// again: the run stops, and the record is marked so that no run resumes
+// it.
+func (b *backfill) checkConverging(ctx context.Context, ids []bson.RawValue) (apply.Result, bool) {
+	matched, err := b.conn.MatchAmongIDs(ctx, b.operation.Collection, ids, b.operation.Filter)
+	if err != nil {
+		return uncertain(fmt.Sprintf("the check after batch %d could not count the documents the filter still matches: %s; %s",
+			b.batches, readReason(err), b.next())), true
+	}
+	if !matched {
+		return apply.Result{}, false
+	}
+	refused := fmt.Sprintf("the backfill of collection %q declares converges, and it stopped after batch %d: %s; ", b.operation.Collection, b.batches, reasonDiverged)
+	if !b.save(ctx, bson.D{
+		{Key: "$set", Value: bson.D{{Key: "resumable", Value: false}, {Key: "batches", Value: b.batches}, {Key: "modified", Value: b.modified}}},
+		{Key: "$unset", Value: bson.D{{Key: "resumeAfter", Value: ""}}},
+	}) {
+		return uncertain(refused + "its record could not be marked as not resumable, so a rerun would resume it: correct the unit before it runs again"), true
+	}
+	return uncertain(refused + "its record stays in ptah.checkpoints, marked as not resumable, and a rerun is refused until an operator " +
+		"checks what it changed and deletes the record"), true
 }
 
 // finish ends a loop that found no more documents: a converging backfill

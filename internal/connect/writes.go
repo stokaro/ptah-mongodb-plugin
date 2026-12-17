@@ -308,15 +308,32 @@ func (c *Conn) Update(ctx context.Context, collection string, filter bson.Raw, u
 // UpdateIDs applies update to the documents of ids that filter still
 // matches: one batch of a backfill.
 func (c *Conn) UpdateIDs(ctx context.Context, collection string, ids []bson.RawValue, filter bson.Raw, update bson.RawValue, write WriteOptions) Written {
-	in := make(bson.A, 0, len(ids))
-	for _, id := range ids {
-		in = append(in, id)
-	}
-	selected, err := bson.Marshal(bson.D{{Key: "$and", Value: bson.A{bson.D{{Key: "_id", Value: bson.D{{Key: "$in", Value: in}}}}, filter}}})
+	selected, err := amongIDs(ids, filter)
 	if err != nil {
 		return Written{Effect: Unchanged, Err: ErrWriteRefused}
 	}
 	return c.Update(ctx, collection, selected, update, WriteOptions{Multi: true, BypassValidation: write.BypassValidation})
+}
+
+// MatchAmongIDs reports whether filter matches a document of ids: after a
+// batch of a backfill, a document its update did not take out of the
+// filter.
+func (c *Conn) MatchAmongIDs(ctx context.Context, collection string, ids []bson.RawValue, filter bson.Raw) (bool, error) {
+	selected, err := amongIDs(ids, filter)
+	if err != nil {
+		return false, ErrReadRefused
+	}
+	n, err := c.Count(ctx, collection, selected, 1)
+	return n > 0, err
+}
+
+// amongIDs is the filter of the documents of ids that filter matches.
+func amongIDs(ids []bson.RawValue, filter bson.Raw) (bson.Raw, error) {
+	in := make(bson.A, 0, len(ids))
+	for _, id := range ids {
+		in = append(in, id)
+	}
+	return bson.Marshal(bson.D{{Key: "$and", Value: bson.A{bson.D{{Key: "_id", Value: bson.D{{Key: "$in", Value: in}}}}, filter}}})
 }
 
 // Delete deletes the first document filter matches, or every one with

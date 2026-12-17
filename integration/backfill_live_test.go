@@ -129,6 +129,40 @@ func TestBackfill_NonConvergingRefusedOnRerun(t *testing.T) {
 	c.Assert(server.count(c, database, "users", bson.D{{Key: "hits", Value: 2}}), qt.Equals, int64(0))
 }
 
+// A backfill that declares converges and whose update leaves documents in
+// its filter, as $inc on {active: true} does, stops after its first batch
+// rather than run the update again on a resume. Its record is marked as not
+// resumable, so a rerun is refused and changes nothing.
+func TestBackfill_FalseConvergesStops(t *testing.T) {
+	c := testcheck.New(t)
+	server := liveServer(c)
+	database, address := server.freshDatabase(c)
+	server.insertNumbered(c, database, "users", 50)
+	_, err := server.client.Database(database).Collection("users").UpdateMany(c.Context(), bson.D{}, bson.D{{Key: "$set", Value: bson.D{{Key: "active", Value: true}}}})
+	c.Assert(err, qt.IsNil)
+	client := startMigrationProvider(c)
+	session := openSession(c, client, address)
+	backfill := unit(c, client, `{"op": "backfill", "collection": "users", "filter": {"active": true}, "update": {"$inc": {"hits": {"$numberInt": "1"}}}, `+
+		`"batchSize": {"$numberInt": "10"}, "converges": true}`)
+
+	first := executed(c, client, session, backfill)
+	second := executed(c, client, session, backfill)
+
+	c.Assert(first, qt.DeepEquals, reported{Outcome: protocol.Execution_UNKNOWN, Reason: `the backfill of collection "users" declares converges, and it stopped after ` +
+		`batch 1: documents of the batch still match its filter after the update, so the update does not take a document out of the filter and a resumed ` +
+		`or repeated run would apply it again; its record stays in ptah.checkpoints, marked as not resumable, and a rerun is refused until an operator ` +
+		`checks what it changed and deletes the record`})
+	c.Assert(second, qt.DeepEquals, reported{Outcome: protocol.Execution_NOT_APPLIED, Reason: "an earlier run of this backfill found documents its update did not " +
+		"take out of its filter, so it is not run again: check what it changed, correct the unit, then delete its record from ptah.checkpoints"})
+	c.Assert(server.count(c, database, "users", bson.D{{Key: "hits", Value: 1}}), qt.Equals, int64(10))
+	c.Assert(server.count(c, database, "users", bson.D{{Key: "hits", Value: bson.D{{Key: "$gt", Value: 1}}}}), qt.Equals, int64(0))
+	record := server.record(c, database)
+	c.Assert(record.Lookup("resumable").Boolean(), qt.IsFalse)
+	c.Assert(record.Lookup("batches").Int64(), qt.Equals, int64(1))
+	_, missing := record.LookupErr("resumeAfter")
+	c.Assert(missing, qt.IsNotNil)
+}
+
 // A backfill walks the _id index across BSON types, so documents whose
 // _ids are of several types are all reached, and a converging backfill
 // that completes leaves no record.
