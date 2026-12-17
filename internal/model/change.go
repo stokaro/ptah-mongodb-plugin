@@ -21,7 +21,14 @@ const (
 	// view, or an index's expireAfterSeconds or hidden option.
 	ActionModify = "modify"
 	// ActionReplace drops an index and creates it again, for a difference
-	// collMod cannot make.
+	// collMod cannot make. It is the one change that replaces its object
+	// (ReplacesOwner), and an index is the one kind it takes. A host
+	// replaces a collection as a leaf object, since its indexes name it by
+	// namespace path rather than as their parent, so a replacement of a
+	// collection would have to plan the creation of every index its drop
+	// removes. The provider plans none: a collection difference collMod
+	// cannot make, such as its shape or its collation, is undecided, and a
+	// view's collation likewise.
 	ActionReplace = "replace"
 	// ActionRename renames a collection in its database and then changes
 	// what differs in place.

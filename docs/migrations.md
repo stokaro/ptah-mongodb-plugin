@@ -85,7 +85,7 @@ The plan orders the operations by their dependencies:
   [Declaring MongoDB objects](declarations.md#what-a-schema-owns) gives the
   rules.
 - A collection declared with `renamed_from` is renamed first and keeps its
-  documents, indexes and UUID; its other changes follow under the new name.
+  documents, indexes and UUID; other changes follow.
 - An index whose key pattern or another fixed option changes is replaced:
   dropped, then created again, so for a moment the collection has neither.
   When documents share a unique index's new key, the build is refused and the
@@ -93,6 +93,9 @@ The plan orders the operations by their dependencies:
   An index rename is a drop and a create. An index is dropped before another
   of its key pattern is created, since the server refuses two that differ only
   by name.
+- Only an index is replaced. A collection's drop takes its indexes with it, so
+  the plan never replaces a collection or a view: a difference `collMod`
+  cannot make, such as a collation, is undecided, and the plan refuses it.
 - A unique conversion is two steps, `prepareUnique` and then `unique`. When
   documents share a key, the second step fails; the index stays prepared and
   refuses new duplicates until they are resolved.
@@ -105,9 +108,8 @@ The plan orders the operations by their dependencies:
   the collection stays `strict`, prepared, with the new validator. Correct the
   documents and plan again.
 - A unit that needs 9.0, for `constraint`, `errorAndLog` or the constraint
-  preparation, is refused before the first command of its batch when the
-  server or its feature compatibility version is older; the reason says
-  which.
+  preparation, is refused before its batch sends a command when the server or
+  its feature compatibility version is older.
 - A collection is dropped only when Ptah's plan policy approves a destructive
   change, and never while a declared view reads it.
 
@@ -120,10 +122,8 @@ Each operation carries an effect in Ptah's vocabulary:
 | Additive | creating a collection, a view or a plain index; raising a capped limit |
 
 Expiry deletes documents, and restoring an earlier TTL does not bring them
-back. Dropping a TTL index keeps data its retention removes, and dropping a
-unique index lets the server accept duplicates, after which the index cannot
-be built again. Only the temporary lowering of the constraint level is
-destructive: a declaration that lowers it for good is a validation change.
+back. Without its unique index, a collection takes duplicates, and the index
+then cannot be built again.
 
 ## The migration file
 

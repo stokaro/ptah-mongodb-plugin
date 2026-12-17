@@ -68,6 +68,7 @@ func TestDecodeChange_FailurePath(t *testing.T) {
 			{Key: "from", Value: "a"}, {Key: "to", Value: "b"}})},
 		{"names on a drop", model.KindCollection, encode(bson.D{{Key: "action", Value: "drop"}, {Key: "before", Value: doc}, {Key: "from", Value: "a"}})},
 		{"a replace of a collection", model.KindCollection, encode(bson.D{{Key: "action", Value: "replace"}, {Key: "before", Value: doc}, {Key: "after", Value: doc}, {Key: "fields", Value: bson.A{"x"}}})},
+		{"a replace of a view", model.KindView, encode(bson.D{{Key: "action", Value: "replace"}, {Key: "before", Value: doc}, {Key: "after", Value: doc}, {Key: "fields", Value: bson.A{"x"}}})},
 		{"a create with a value before", model.KindView, encode(bson.D{{Key: "action", Value: "create"}, {Key: "before", Value: doc}, {Key: "after", Value: doc}})},
 		{"a drop with a value after", model.KindView, encode(bson.D{{Key: "action", Value: "drop"}, {Key: "before", Value: doc}, {Key: "after", Value: doc}})},
 		{"a modify without fields", model.KindIndex, encode(bson.D{{Key: "action", Value: "modify"}, {Key: "before", Value: doc}, {Key: "after", Value: doc}})},
@@ -180,6 +181,36 @@ func TestChangeSemantics(t *testing.T) {
 			c.Assert(semantics.GetReason(), qt.Not(qt.Equals), "")
 		})
 	}
+}
+
+// A host replaces a collection or a view as a leaf object: an index names
+// its collection by namespace path, not as its parent, so replacing a
+// collection would lose its indexes unless the plan created them again.
+// Only an index is replaced: every change of another kind that would
+// replace its object is refused, and none accepted replaces it.
+func TestChangeSemantics_ReplacesOnlyAnIndex(t *testing.T) {
+	c := testcheck.New(t)
+	doc := ejson(c, `{"options":{}}`)
+	payloads := map[string]bson.D{
+		model.ActionCreate:  {{Key: "action", Value: model.ActionCreate}, {Key: "after", Value: doc}},
+		model.ActionDrop:    {{Key: "action", Value: model.ActionDrop}, {Key: "before", Value: doc}},
+		model.ActionModify:  {{Key: "action", Value: model.ActionModify}, {Key: "before", Value: doc}, {Key: "after", Value: doc}, {Key: "fields", Value: bson.A{"x"}}},
+		model.ActionReplace: {{Key: "action", Value: model.ActionReplace}, {Key: "before", Value: doc}, {Key: "after", Value: doc}, {Key: "fields", Value: bson.A{"x"}}},
+		model.ActionRename:  {{Key: "action", Value: model.ActionRename}, {Key: "before", Value: doc}, {Key: "after", Value: doc}, {Key: "from", Value: "a"}, {Key: "to", Value: "b"}},
+	}
+	got, want := map[string]bool{}, map[string]bool{}
+	for _, kind := range model.ObjectKinds {
+		for action, payload := range payloads {
+			encoded, err := codec.EncodePayload(payload)
+			c.Assert(err, qt.IsNil)
+
+			change, err := model.DecodeChange(kind, encoded)
+
+			got[kind+" "+action] = err == nil && change.Semantics(kind).GetReplacesOwner()
+			want[kind+" "+action] = kind == model.KindIndex && action == model.ActionReplace
+		}
+	}
+	c.Assert(got, qt.DeepEquals, want)
 }
 
 // optionalEJSON parses text, and returns nil for the empty text of an
