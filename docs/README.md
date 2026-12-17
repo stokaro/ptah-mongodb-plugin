@@ -12,8 +12,9 @@ page installs and selects this provider.
 | Topic | Where |
 | --- | --- |
 | Installing the provider, connection addresses, sessions, privileges, the lock and the history collections, recovery | [Using the MongoDB provider with Ptah](usage.md) |
-| The HCL blocks, Extended JSON documents, index keys, the target database and export | [Declaring MongoDB objects](declarations.md) |
-| Planned operations, the migration file format, document operations, outcomes, backfills and down migrations | [Migrations on MongoDB](migrations.md) |
+| The HCL blocks, Extended JSON documents, index keys, what a schema owns, absent objects, renames, the target database and export | [Declaring MongoDB objects](declarations.md) |
+| Planned operations and their effects, the migration file format, outcomes and down migrations | [Migrations on MongoDB](migrations.md) |
+| The document operations a migration file runs, their bounds, preconditions, checkpoints and backfills | [MongoDB document operations](document-operations.md) |
 | What MongoDB refuses, what the provider does not implement, and the support level of each server line | [What the MongoDB provider refuses](limitations.md) |
 | Releases, platforms and the minimum contract | [Releases](../README.md#releases) |
 | Building the provider and running its tests | [Build and test](../README.md#build-and-test) |

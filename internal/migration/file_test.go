@@ -40,9 +40,9 @@ func split(c *qt.C, body string) *protocol.MigrationSplit {
 	return result
 }
 
-// docsExample returns the example file docs/migrations.md shows.
+// docsExample returns the example file docs/document-operations.md shows.
 func docsExample(c *qt.C) string {
-	page, err := os.ReadFile("../../docs/migrations.md")
+	page, err := os.ReadFile("../../docs/document-operations.md")
 	c.Assert(err, qt.IsNil)
 	_, after, found := strings.Cut(string(page), "<!-- example: 1767225600_plans.up.mongodb.json -->\n```json\n")
 	c.Assert(found, qt.IsTrue)

@@ -26,7 +26,7 @@ searchAliases:
 overlaps: []
 disposition: keep
 sidebar:
-  order: 4
+  order: 5
 ---
 
 # What the MongoDB provider refuses
@@ -62,7 +62,7 @@ set.
 | --- | --- |
 | MongoDB 8.0, standalone or replica set | supported |
 | MongoDB 9.0, standalone or replica set | supported |
-| `validationLevel` `constraint` and `validationAction` `errorAndLog` | supported on 9.0 with feature compatibility version 9.0; unavailable on this server or topology elsewhere |
+| `validationLevel` `constraint` and `validationAction` `errorAndLog` | supported on 9.0 with feature compatibility version 9.0; unavailable on this server or topology on 8.0, and on 9.0 at a lower feature compatibility version |
 | A replica set of several members, and failover during a run | unverified; no test fails a primary over |
 | MongoDB 7.0 and older, and lines newer than 9.0 | unverified |
 | MongoDB Atlas clusters | unverified |
@@ -70,7 +70,10 @@ set.
 An operation that sets `constraint` or `errorAndLog`, or prepares the
 `constraint` level, carries a 9.0 precondition. Execution reads the server's
 version and feature compatibility version before the first command, and
-refuses the batch with nothing sent when either is older than 9.0.
+refuses the batch with nothing sent when either is older than 9.0. The reason
+says which: the operation is unavailable on this server, or at this server's
+feature compatibility version. The live tests run each line with its feature
+compatibility version one line lower and check the refusal.
 
 ## Servers the provider does not change
 
@@ -83,13 +86,21 @@ history and takes no lock there. A server it cannot identify is refused too.
 | `mongos` | unavailable on this server or topology | unverified |
 | a member of a shard's or of the config servers' replica set | unavailable on this server or topology | unverified |
 | FerretDB, told apart by a `ferretdb` field in `buildInfo` | unavailable on this server or topology | unverified |
-| Amazon DocumentDB and Azure Cosmos DB, told apart by the host names of the address | unavailable on this server or topology | unverified |
+| Amazon DocumentDB and Azure Cosmos DB, told apart by the host names of the address alone | unavailable on this server or topology | unverified |
 
 A shard or config server member is told apart by its `hello` reply, which
 carries `isImplicitDefaultMajorityWC` on a `mongod` started with `--shardsvr`
 or `--configsvr`, on 8.0 and 9.0. Products that speak the MongoDB protocol on
 another engine are not certified by that compatibility, so the provider changes
 none of them.
+
+Amazon DocumentDB and Azure Cosmos DB are recognized by the host name suffixes
+the MongoDB drivers list, and by nothing else: neither product documents a
+`hello` or `buildInfo` field that names it, and no test of this provider
+reaches either. An address that reaches one of them under another name, through
+an SSH tunnel, a private endpoint or a CNAME, passes the check, and the provider
+then treats the server as MongoDB. Do not point the provider at either
+product.
 
 ## Feature areas
 
@@ -102,15 +113,15 @@ does block a change whose result depends on it.
 | Capped collections | supported | declares, creates and inspects them; changes `size` and `max` in place |
 | Clustered collections | supported | declares, creates and inspects them; the clustered index is the collection's option, never an index of its own |
 | Time-series collections | supported for create and inspect; not implemented by this provider for changes | creates them; never changes their options or indexes |
-| Atlas Search and Vector Search indexes | not implemented by this provider | `listIndexes` does not report them, so inspection does not see them, and no plan creates, changes or drops one |
+| Atlas Search and Vector Search indexes | not implemented by this provider | `listIndexes` does not report them and the provider does not run `$listSearchIndexes`, so an inspection says it does not describe the kind `search_index` rather than reporting none; no plan creates, changes or drops one, and `indexes = "all"` never removes one, since only `dropSearchIndex` does |
 | Sharding: shard keys, zones, resharding, balancing | not implemented by this provider | changes nothing through `mongos` or on a shard member |
 | Users and roles | not implemented by this provider | creates no login and grants nothing; the provider uses the login the address names |
 | Atlas projects, clusters and backup policies | not implemented by this provider | manages no cloud resource |
-| Queryable Encryption | not implemented by this provider | refuses `encryptedFields` in a declaration; an export reports such a collection as a loss; never manages the `enxcol_.*` state collections |
+| Queryable Encryption | not implemented by this provider | refuses `encryptedFields` in a declaration; an inspection reports a collection with `encryptedFields` as one it does not describe, so no plan changes or drops it and an export does not write it; never manages the `enxcol_.*` state collections |
 | Client-side field level encryption and key vaults | not implemented by this provider | opens no auto-encrypting client |
 | Change stream pre- and post-images | supported | the `change_stream_pre_and_post_images` collection setting |
 | Change stream consumers and CDC | not implemented by this provider | a schema difference creates no consumer; an application owns them |
-| Collection rename | not implemented by this provider | a renamed declaration reads as a drop of the old collection and a create of the new one, and the drop needs Ptah's destructive policy |
+| Collection rename | supported | `renamed_from` renames a collection in the target database with `renameCollection`; a rename to another database, of a view or of a time-series collection is refused |
 | Units inside a transaction | not implemented by this provider | refuses a batch Ptah asks to run in a transaction, with nothing sent |
 
 ## Changes MongoDB refuses
@@ -155,6 +166,9 @@ refuse:
 - **An index on a collection the plan cannot see.** `createIndexes` would
   create the collection implicitly, so an index on a collection that is
   neither on the server nor created by the plan is refused.
+- **A drop the schema does not state.** An object no block names is left
+  alone; only `absent = true` and `indexes = "all"` drop one, as
+  [Declaring MongoDB objects](declarations.md#what-a-schema-owns) describes.
 - **A change on an object the inspection could not read.** Each declared
   object in an uninspected region is undecided, and nothing there is dropped.
   The cause is usually permission denied: see
@@ -177,7 +191,15 @@ reason. A plan never changes or drops them:
   and the Queryable Encryption state collections `enxcol_.*`;
 - a collection whose name MongoDB would refuse for a new one;
 - a collection type `listCollections` reports and the provider does not read;
-- a view or an index whose options the provider does not read.
+- a view or an index whose options the provider does not read;
+- a collection with `encryptedFields`, which uses Queryable Encryption: a
+  client that holds the keys owns its schema;
+- a collection named `ptah.history`, `ptah.locks` or `ptah.checkpoints` that
+  does not hold the provider's layout: rename it.
+
+The indexes of a collection the inspection does not describe are not read
+either, so the inspection says it does not describe them rather than that the
+collection has none.
 
 The provider's own collections, `ptah.history`, `ptah.locks` and
 `ptah.checkpoints`, are reported as its reserved objects, never as drift.

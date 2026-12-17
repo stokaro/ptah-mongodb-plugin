@@ -1,6 +1,6 @@
 ---
 title: Migrations on MongoDB
-description: How the MongoDB provider plans schema operations, the mongodb.json migration file and its document operations, what NOT_APPLIED, PARTIAL and UNKNOWN mean for a rerun, how a backfill resumes, and what a down migration can restore.
+description: How the MongoDB provider plans schema operations and rates their effects, the mongodb.json migration file, what NOT_APPLIED, PARTIAL and UNKNOWN mean for a rerun, and what a down migration can restore.
 type: concept
 sourceMode: source-neutral
 audience:
@@ -16,14 +16,12 @@ sourceOfTruth:
   - internal/docop
   - internal/backend/execute.go
   - internal/backend/operations.go
-  - internal/backend/backfill.go
   - internal/backend/history.go
   - internal/backend/transactions.go
   - stokaro/ptah#4205
 generated: false
 searchAliases:
   - "mongodb.json"
-  - "MongoDB backfill"
   - "MongoDB migration file"
   - "MongoDB down migration"
 overlaps: []
@@ -40,7 +38,8 @@ transaction. `ptah schema apply` runs the units a plan renders, and
 through one executor, so they share the refusals and the outcomes on this page.
 Ptah's [apply reference](https://docs.ptah.run/edge/versioned/apply/)
 describes a migration run for every engine; this page says what is particular
-to MongoDB.
+to MongoDB. [MongoDB document operations](document-operations.md) lists the
+units you write to change documents.
 
 ## Planned operations
 
@@ -52,6 +51,7 @@ command, and the provider checks the object it names before it sends it:
 | `createCollection`, `createView` | `create` | nothing; the server refuses a name that exists |
 | `modifyCollection` | `collMod` | the collection exists with the options the operation expects |
 | `dropCollection` | `drop` | the collection exists with the options the operation expects |
+| `renameCollection` | `renameCollection` with `dropTarget: false` | the collection exists with the options the operation expects, and no collection or view holds the new name |
 | `createIndex` | `createIndexes` | the collection exists |
 | `modifyIndex` | `collMod` with `index` | the index exists with the specification the operation expects |
 | `dropIndex` | `dropIndexes` | the index exists with the specification the operation expects |
@@ -62,9 +62,9 @@ An operation of a plan also expects the UUID of each collection the plan
 read. `ptah schema apply`, and a saved plan applied later, never run a unit on
 a collection that was dropped and created again under the same name, even
 with the same definition. A command on an existing collection carries a UUID
-as `collectionUUID`: the plan's, or the one the provider read just before the
-command, so the server refuses the command when the collection is replaced
-between the check and the command.
+as `collectionUUID`: the plan's, or the one the provider read immediately
+before the command, so the server refuses the command when the collection is
+replaced between the check and the command.
 
 A change in several steps expects, at each step, the definition the steps
 before it leave, as the server reports it. When a check fails, the unit is
@@ -79,11 +79,19 @@ The plan orders the operations by their dependencies:
 - `collMod` changes a validator, its level and action, the pre- and post-image
   setting, a capped collection's size and max, and an index's TTL and hidden
   flag in place.
+- A plan drops only what a declaration states: an object declared
+  `absent = true`, with an absent collection's indexes, and the undeclared
+  indexes of a collection declared with `indexes = "all"`;
+  [Declaring MongoDB objects](declarations.md#what-a-schema-owns) gives the
+  rules.
+- A collection declared with `renamed_from` is renamed first and keeps its
+  documents, indexes and UUID; its other changes follow under the new name.
 - An index whose key pattern or another fixed option changes is replaced:
-  dropped, then created again, so for a moment the collection has neither. A
-  rename is a drop and a create. On one collection, an index is dropped before
-  another of the same key pattern is created, because the server refuses two
-  that differ only by name.
+  dropped, then created again, so for a moment the collection has neither, and
+  the replacement carries the effect of the drop. An index rename is a drop
+  and a create. On one collection, an index is dropped before another of the
+  same key pattern is created, because the server refuses two that differ only
+  by name.
 - A unique conversion is two steps, `prepareUnique` and then `unique`. When
   documents share a key, the second step fails; the index stays prepared and
   refuses new duplicates until they are resolved.
@@ -91,7 +99,14 @@ The plan orders the operations by their dependencies:
   `prepareConstraintValidationLevel`, and under it the validator cannot
   change. Changing its validator takes four steps: lower to `strict`, change
   the validator, prepare, restore `constraint`. Enforcement is weaker until
-  the last step runs, so the first step is destructive.
+  the last step runs, so the first step is destructive. When a document fails
+  the new validator, the last step is refused and the outcome is `PARTIAL`:
+  the collection stays `strict`, prepared, with the new validator. Correct the
+  documents and plan again.
+- A unit that needs 9.0, for `constraint`, `errorAndLog` or the constraint
+  preparation, is refused before the first command of its batch when the
+  server or its feature compatibility version is older; the reason says
+  which.
 - A collection is dropped only when Ptah's plan policy approves a destructive
   change, and never while a declared view reads it.
 
@@ -99,12 +114,15 @@ Each operation carries an effect in Ptah's vocabulary:
 
 | Effect | Operations |
 | --- | --- |
-| Destructive | dropping a collection; creating a TTL index or shortening a TTL; lowering a capped limit; lowering the constraint level |
-| Behavioral | creating a unique index; a validation change or the constraint preparation; the pre- and post-image setting; hiding an index or converting it to unique; dropping an index or a view; changing a view |
+| Destructive | dropping a collection; dropping or replacing a unique or TTL index; creating a TTL index or shortening a TTL; lowering a capped limit; the temporary lowering of the constraint level during a validator change |
+| Behavioral | creating a unique index; a validation change, lowering the validation level for good included, or the constraint preparation; the pre- and post-image setting; hiding an index or converting it to unique; dropping or replacing any other index; dropping or changing a view; renaming a collection |
 | Additive | creating a collection, a view or a plain index; raising a capped limit |
 
-A TTL is destructive because expiry deletes documents, and restoring the
-earlier TTL does not bring them back.
+Expiry deletes documents, and restoring an earlier TTL does not bring them
+back. Dropping a TTL index keeps data its retention removes, and dropping a
+unique index lets the server accept duplicates, after which the index cannot
+be built again. Only the temporary lowering of the constraint level is
+destructive: a declaration that lowers it for good is a validation change.
 
 ## The migration file
 
@@ -117,35 +135,12 @@ one document of canonical Extended JSON v2 with three fields:
 - `provider`, this provider's ID;
 - `units`, the units in the order they run.
 
-Each unit is a document whose `op` names what it does. This file checks a
-precondition, inserts two documents, updates the users that have no plan,
-backfills a derived field in batches, deletes expired sessions and checks the
-result:
-
-<!-- example: 1767225600_plans.up.mongodb.json -->
-```json
-{
-  "formatVersion": {"$numberInt": "1"},
-  "provider": "github.com/stokaro/ptah-mongodb-plugin",
-  "units": [
-    {"op": "assert", "collection": "users", "filter": {"status": "legacy"}, "expect": "absent"},
-    {"op": "insert", "collection": "plans", "documents": [
-      {"_id": "free", "seats": {"$numberInt": "1"}},
-      {"_id": "team", "seats": {"$numberInt": "10"}}
-    ]},
-    {"op": "update", "collection": "users", "filter": {"plan": {"$exists": false}},
-      "update": {"$set": {"plan": "free"}}, "multi": true, "expectedAtMost": {"$numberLong": "5000"}},
-    {"op": "backfill", "collection": "users", "minServerVersion": "8.0",
-      "filter": {"emailLower": {"$exists": false}},
-      "update": [{"$set": {"emailLower": {"$toLower": "$email"}}}],
-      "batchSize": {"$numberInt": "1000"}, "timeBudget": "10m", "converges": true},
-    {"op": "delete", "collection": "sessions",
-      "filter": {"expiresAt": {"$lt": {"$date": {"$numberLong": "1767225600000"}}}}, "multi": true,
-      "expectedAtMost": {"$numberLong": "100000"}, "maxTime": "2m"},
-    {"op": "assert", "collection": "plans", "filter": {}, "count": {"$numberLong": "2"}}
-  ]
-}
-```
+Each unit is a document whose `op` names what it does: `native` for an
+operation Ptah planned, which [Generate a migration](#generate-a-migration)
+describes, or a document operation you write: `insert`, `update`, `delete`,
+`assert` or `backfill`.
+[MongoDB document operations](document-operations.md) lists their fields and
+shows an example file.
 
 Every number names its type and a date is `{"$date": {"$numberLong":
 "..."}}`. Relaxed Extended JSON, such as a bare `1` or an ISO date string, is
@@ -156,47 +151,12 @@ and another `formatVersion` are refused too, and so is a file over 64 MiB. A
 refusal names the byte range of the unit at fault. Whitespace between tokens
 is free in a file you write.
 
-## Document operations
-
-A document operation is a unit an author writes. Every one names its
-`collection` in the target database, and no operation may name a collection
-MongoDB owns or one of the provider's own collections.
-
-| `op` | Fields | Runs |
-| --- | --- | --- |
-| `insert` | `documents`, from 1 to 10000; `bypassDocumentValidation` | one ordered `insert` |
-| `update` | `filter`, `update`, `multi`; `bypassDocumentValidation` | `update` of the first match, or of every match with `multi: true` |
-| `delete` | `filter`, `multi` | `delete` of the first match, or of every match with `multi: true` |
-| `assert` | `filter`, and `count` or `expect` (`exists` or `absent`) | a count of the matches, no further than the expectation needs |
-| `backfill` | `filter`, `update`, `batchSize` from 1 to 10000, `timeBudget`, `converges`, `bypassDocumentValidation` | batches of `update` in `_id` order; see [Backfills](#backfills) |
-
-An `update` is a document of update operators, such as `{"$set": ...}`, or an
-update pipeline of `$addFields`, `$set`, `$project`, `$unset`, `$replaceRoot`
-and `$replaceWith` stages. A document without operators would replace each
-match and is refused. A `count` is `$numberInt` or `$numberLong`. A
-`timeBudget` is a duration such as `"10m"`, in whole milliseconds.
-
-No operation runs code or a command the author names. There is no
-`runCommand`, and a filter, update or pipeline that holds `$where`,
-`$function`, `$accumulator`, a JavaScript value, `$out` or `$merge` is refused.
-`bypassDocumentValidation: true` skips the collection's validator, and only
-where the unit writes it.
-
-### Preconditions
-
-Every document operation also takes preconditions, checked each time the unit
-runs:
-
-| Field | Holds when |
-| --- | --- |
-| `collectionUUID` | the collection's UUID equals this binary value of subtype 4, so a unit written for one collection never runs on a collection dropped and created again under its name |
-| `minServerVersion` | the server's version is at least this `major.minor` or `major.minor.patch` |
-| `minFeatureCompatibilityVersion` | the feature compatibility version is at least this one |
-
-A unit whose collection does not exist, or is a view, does not run: a document
-operation never creates a collection. A backfill on a time-series collection is
-refused, because it has no `_id` index to walk. An `assert` that does not hold
-stops the migration with nothing changed.
+Ptah splits a file into units before it runs the first one, and the provider
+reads each unit whole at that point: a `native` unit's kind, definition and
+payload, and every field of a document operation. A unit the provider would
+refuse to run refuses the whole file, so a malformed unit never stops a
+migration after the units before it ran. A precondition reads the server, so
+it is checked when its unit runs.
 
 ## Generate a migration
 
@@ -232,24 +192,20 @@ A `native` unit runs as the operation would from a plan, with one
 difference: it expects no collection UUID. A file applies to any database at
 the version it was generated for, not only to the one Ptah read, and a
 collection has another UUID in every database. A unit of a file expects each
-object by name and by definition instead: a change or a drop expects the
-collection's options, the index's specification or the view's definition the
-plan read, and a creation expects the name to be free, which the server
-checks. On a database that has drifted from the version the file expects, the
-first unit that finds another definition is `NOT_APPLIED`, and nothing after
-it runs. The command still carries the UUID the provider read just before
-it.
+object by name and by definition instead: a change, a rename or a drop expects
+the collection's options, the index's specification or the view's definition
+the plan read, and a creation or a rename expects the new name to be free. On
+a database that has drifted from the version the file expects, the first unit
+that finds another definition is `NOT_APPLIED`, and nothing after it runs. The
+command still carries the UUID the provider read immediately before it.
 
-When Ptah writes a migration file, it asks the provider for the file's units
-in the file form, and the provider renders each operation without the UUID.
-An operation that would then check nothing is refused by name, and Ptah
-writes no file. The provider writes each unit as Ptah hands it over, and only
-when the unit reads back unchanged. A unit that still expects a UUID, such as
-one Ptah rendered for `ptah schema apply`, is refused by name rather than
-written without it. A document operation is never generated: a schema difference says
-nothing about how documents should change, so you write those units yourself,
-in the same file or in one of their own. After you edit a file, rewrite
-`ptah.sum` with `ptah migrations hash`.
+When Ptah writes a migration file, the provider renders each operation
+without the UUID, and writes a unit only when it reads back unchanged. An
+operation that would then check nothing, or a unit that still expects a UUID,
+such as one rendered for `ptah schema apply`, is refused by name, and Ptah
+writes no file. A document operation is never generated: write those units
+yourself, in the same file or in one of their own. After you edit a file,
+rewrite `ptah.sum` with `ptah migrations hash`.
 
 The generate options that read or rewrite SQL statements are refused with a
 file of this format: `--check-destructive`, `--report`, `--shadow-db` and
@@ -291,7 +247,7 @@ applied. What the provider reports for a unit decides what happens next:
 | applied | the server confirmed the command or the write | nothing; the unit is done |
 | `NOT_APPLIED` | the first unit changed nothing: a precondition or an assertion does not hold, or the server refused the command | fix the cause; nothing needs undoing |
 | `PARTIAL` | the units before the stopping one were applied, and the stopping one changed nothing | fix the cause; the applied units stay applied and need not run again |
-| `UNKNOWN` | the unit may have changed something | inspect what it changed; a document operation is refused while its record is in `ptah.checkpoints`, except a converging backfill, which resumes |
+| `UNKNOWN` | the unit may have changed something | inspect what it changed; a document operation is refused while its record is in `ptah.checkpoints`, except a converging backfill whose record is not marked as not resumable, which resumes |
 
 A refusal proves nothing changed when the server refused a schema command, a
 write of one document, or an insert before its first document. A unit is
@@ -304,51 +260,12 @@ having changed no document when it changed some: on 8.0.40 and 9.0.9, a
 it as `NOT_APPLIED`. A canceled call closes the connection, and the server can
 finish an index build anyway.
 
+[Checkpoints](document-operations.md#checkpoints) describes the records, and
 [Recover a unit with an unknown outcome](usage.md#recover-a-unit-with-an-unknown-outcome)
 gives the steps. Ptah's
 [Repair a dirty revision state](https://docs.ptah.run/edge/versioned/maintain-history/#repair-a-dirty-revision-state)
 says how to resume a migration that stopped part of the way, or record it once
 you finished it by hand.
-
-## Checkpoints
-
-Before it sends an `insert`, `update`, `delete` or `backfill`, the provider
-writes a record of the unit to `ptah.checkpoints`, keyed by the unit's change
-ID and the SHA-256 of its payload. It deletes the record once the outcome is
-confirmed. A record that outlives its run marks a unit whose effect is
-unknown, and a rerun of that unit is refused with a reason that asks for the
-recovery. Schema operations leave no record: the UUID and definition checks
-stand in for one.
-
-## Backfills
-
-A backfill selects up to `batchSize` `_id`s that match `filter`, in `_id`
-order after the last `_id` it handled. It updates the documents among them
-that still match `filter`, and saves the last `_id` in its record. It repeats
-until a batch selects nothing. Between batches it stops at its `timeBudget`,
-when the call ends, or when the session lost its lock. Without a
-`timeBudget`, only the end of the call or a lost lock stops it early. A stop
-before the first batch
-changed nothing and is `NOT_APPLIED`. A later stop keeps the work done so far,
-and the outcome is `UNKNOWN`.
-
-Write a backfill so that a rerun is harmless:
-
-- Declare `converges: true` only when the update makes each document stop
-  matching the filter, as setting a field the filter requires to be missing
-  does. A converging backfill needs a non-empty filter.
-- A converging backfill resumes after the saved `_id` when it runs again. When
-  its loop ends, it counts the documents the filter still matches. If any
-  match, such as a document inserted behind the loop, the outcome is
-  `UNKNOWN`, and the next run sweeps again from the first `_id`.
-- A backfill without `converges` runs once. If it stops part of the way, a
-  rerun is refused until an operator checks the documents and deletes its
-  record.
-
-A backfill is how an expand and contract change moves data. Add the new field
-or the looser validator first, deploy writers that fill it, backfill the old
-documents, check the result with an `assert`, and tighten the validator in a
-later migration.
 
 ## Down migrations
 
@@ -359,6 +276,8 @@ planned against the state the up file leaves:
   creation produced.
 - What the up file dropped is created again from its definition. A collection
   comes back with its indexes.
+- A collection the up file renamed is renamed back, and what the up file
+  changed with the rename is changed back.
 - A change from one definition to another changes it back: a validator and
   its level and action, a capped limit, a TTL, a hidden flag, a unique index
   or a view's pipeline. The reverse takes the steps the forward rules require,

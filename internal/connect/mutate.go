@@ -125,6 +125,13 @@ type Identity struct {
 // hostedSuffixes are the host name suffixes of services that speak the
 // MongoDB protocol over another engine, as the drivers' specification
 // lists them.
+//
+// The host name is the only signal the provider reads for these services.
+// Neither documents a hello or buildInfo field that names the product, and
+// no test of this provider reaches either, so no check on a reply stands in
+// for it. An address that reaches
+// the service under another name, through an SSH tunnel, a private
+// endpoint or a CNAME, passes this check, and docs/limitations.md says so.
 var hostedSuffixes = []struct{ suffix, service string }{
 	{".docdb.amazonaws.com", "Amazon DocumentDB"},
 	{".docdb-elastic.amazonaws.com", "Amazon DocumentDB"},

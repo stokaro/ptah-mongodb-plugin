@@ -1,6 +1,6 @@
 ---
 title: Declaring MongoDB objects
-description: The HCL blocks that declare MongoDB collections, indexes and views, every attribute they take, why documents are canonical Extended JSON, how a schema binds to the target database, and what an export writes.
+description: The HCL blocks that declare MongoDB collections, indexes and views, every attribute they take, which objects a schema owns and how it drops or renames one, why documents are canonical Extended JSON, how a schema binds to the target database, and what an export writes.
 type: reference
 sourceMode: source-neutral
 audience:
@@ -18,6 +18,7 @@ sourceOfTruth:
 generated: false
 searchAliases:
   - "mongodb_collection"
+  - "renamed_from"
   - "mongodb_index"
   - "mongodb_view"
   - "MongoDB validator HCL"
@@ -108,6 +109,9 @@ command takes.
 | `change_stream_pre_and_post_images` | boolean | whether change streams can read each change's pre- and post-images |
 | `storage_engine` | Extended JSON document | `storageEngine` |
 | `index_option_defaults` | Extended JSON document | `indexOptionDefaults` |
+| `indexes` | `declared` or `all` | which indexes of the collection the schema owns; `declared` when absent; see [What a schema owns](#what-a-schema-owns) |
+| `renamed_from` | string | the collection this one is renamed from; see [Rename a collection](#rename-a-collection) |
+| `absent` | boolean | `true` declares that the collection must not exist |
 
 `size` or `max` without `capped = true` is refused.
 `change_stream_pre_and_post_images` sets `changeStreamPreAndPostImages` to
@@ -136,7 +140,8 @@ provider does not plan.
 The provider does not model every option MongoDB's `create` takes. A
 collection's UUID is what the server assigns, so no declaration carries one.
 `viewOn` and `pipeline` belong to a view, `encryptedFields` to a Queryable
-Encryption collection, which the provider does not model, and
+Encryption collection, which the provider does not model and an inspection
+leaves undescribed, and
 `prepareConstraintValidationLevel` to a step the plan takes on its way to
 `constraint`. None of them has an attribute.
 
@@ -157,6 +162,7 @@ name, and `collection` names the collection.
 | `weights` | Extended JSON document | `weights` of a text index |
 | `default_language` | string | `default_language` of a text index; `english` when absent |
 | `language_override` | string | `language_override` of a text index; `language` when absent |
+| `absent` | boolean | `true` declares that the index must not exist |
 
 `unique = false`, `sparse = false` and `hidden = false` mean the same as an
 absent attribute. A `collation` child block sets the index collation. Without
@@ -224,6 +230,7 @@ time-series.
 | --- | --- | --- |
 | `view_on` | string, required | the collection or view the view reads |
 | `pipeline` | Extended JSON array | the aggregation pipeline, in stage order; `[]` when absent |
+| `absent` | boolean | `true` declares that the view must not exist |
 
 A `collation` child block sets the view's collation. A view does not inherit
 its source's collation: a view without a `collation` block has none.
@@ -304,6 +311,81 @@ file reads the same under `ptah` and `ptah-compat`. `file()` is part of
 heredoc, or generate the schema file from your own sources before Ptah reads
 it.
 
+## What a schema owns
+
+A schema manages the objects it declares, and nothing else unless it says so.
+A collection, view or index that the server holds and no block names is left
+alone: a plan never changes or drops it, and the comparison does not report
+it. A schema can therefore declare part of a database whose other collections
+an application or another tool manages.
+
+A drop needs a statement of its own:
+
+- `absent = true` on a `mongodb_collection`, `mongodb_view` or `mongodb_index`
+  block declares that the object must not exist. A plan drops it when the
+  server holds it, and does nothing when it does not. Dropping a collection
+  drops its indexes too. The block takes no other attribute, except
+  `collection` on an index, and no child block; the provider refuses one at
+  its position.
+- `indexes = "all"` on a `mongodb_collection` makes the schema own every index
+  of the collection: a plan drops an index the server holds and no block
+  declares. With the default, `indexes = "declared"`, the schema manages the
+  indexes it declares and leaves the others alone. A time-series collection
+  takes no `indexes`, because the provider does not manage its indexes.
+
+```hcl
+mongodb_collection "sessions" {
+  absent = true
+}
+
+mongodb_index "email_1" {
+  collection = "users"
+  absent     = true
+}
+
+mongodb_collection "orders" {
+  indexes = "all"
+}
+```
+
+A drop carries the effect of what it removes, and Ptah's plan policy decides
+whether it runs. Dropping a collection, a unique index or a TTL index is
+destructive; dropping another index or a view is behavioral.
+[Migrations on MongoDB](migrations.md#planned-operations) lists every effect.
+
+No declaration drops the `_id` index or a clustered index, which come with
+their collection, or an Atlas Search or Vector Search index: `listIndexes`
+does not report those, and the provider never sends `dropSearchIndex`. An
+object the inspection does not describe is never dropped either. A plan
+reports one declared absent as undecided, with the reason; a collection with
+Queryable Encryption is one.
+
+### Rename a collection
+
+`renamed_from` on a `mongodb_collection` names the collection it is renamed
+from, in the same database:
+
+```hcl
+mongodb_collection "customers" {
+  renamed_from = "users"
+}
+```
+
+When the server holds `users` and not `customers`, the plan renames `users`
+with `renameCollection` and `dropTarget: false`, then makes the changes the
+declaration asks of the renamed collection. The collection keeps its
+documents, its indexes and its UUID, and its indexes compare under the new
+name. Once the server holds `customers`, the declaration compares as any
+other, so a second plan is empty whether `renamed_from` stays or goes. When
+the server holds neither name, the plan creates `customers`.
+
+The provider refuses, at the attribute, a name with a dot, since a rename stays
+in the target database, a name MongoDB or the provider owns, and
+`renamed_from` on a time-series collection. The comparison is undecided, and
+plans nothing for the collection, when the server holds both names or holds
+the source as a view, when the schema also declares the source, present or
+absent, or when the inspection did not describe the source or its indexes.
+
 ## The target database
 
 The provider resolves the target database from the address without
@@ -343,10 +425,11 @@ time-series collection are never changed.
 ptah schema inspect --db-url mongodb://localhost:27017/app
 ```
 
-The export writes collections, then views, then indexes, in the blocks this
+The export writes collections, then indexes, then views, in the blocks this
 page describes, with documents as indented canonical Extended JSON. Reading the
-export back declares the objects the inspection read. The export leaves out what a declaration does not
-own: a collection's UUID, the ICU version of a collation, an index's version
+export back declares the objects the inspection read, and owns no other: it
+writes no `absent` block, no `indexes = "all"` and no `renamed_from`. The
+export leaves out what a declaration does not own: a collection's UUID, the ICU version of a collation, an index's version
 fields, a pending `prepareUnique` or constraint preparation, and the bucket
 span the server derives from a granularity. It writes a stored text index key
 as the fields it indexes. A preparation that an unfinished staged change left
