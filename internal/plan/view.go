@@ -70,8 +70,8 @@ func (r *run) readByViews(dropped model.Subject) *refusal {
 // desiredViews returns the declared views, by name.
 func (r *run) desiredViews() []model.Subject {
 	var views []model.Subject
-	for subject, object := range r.desired {
-		if subject.Kind == model.KindView && object.View != nil {
+	for subject := range r.desired {
+		if subject.Kind == model.KindView {
 			views = append(views, subject)
 		}
 	}
