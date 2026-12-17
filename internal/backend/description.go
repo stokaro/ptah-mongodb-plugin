@@ -1,10 +1,12 @@
 // Package backend is the MongoDB provider served to Ptah: its description
 // and the services behind it. It opens sessions, inspects a database's
 // collections, views and indexes, normalizes values of the provider's own
-// object kinds, and compares a desired state with the observed one.
+// object kinds, decodes and encodes their HCL declarations, compares a
+// desired state with the observed one, plans the changes as typed MongoDB
+// operations, renders them as native units and executes those.
 //
-// The provider describes no SQL service: it renders, analyzes and executes
-// no SQL, so it lists neither schema.render, units.execute nor sql.analyze.
+// The provider analyzes and executes no SQL: its units are native envelopes,
+// and it lists no sql.analyze.
 package backend
 
 import (
@@ -12,6 +14,7 @@ import (
 	"ptah.run/provider-sdk/provider"
 
 	"github.com/stokaro/ptah-mongodb-plugin/internal/buildversion"
+	"github.com/stokaro/ptah-mongodb-plugin/internal/hclsource"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/model"
 )
 
@@ -26,13 +29,31 @@ const ComparisonID = "objects"
 // projections follow. A change to what a projection normalizes changes it.
 const semanticIdentity = "mongodb-1"
 
-// Description returns the provider description. The provider uses no
-// addition a minor of contract 26 made, so it speaks to a host of 26.0 or
-// any later minor of 26.
+// PlanningID is the identifier of the one planning service, which plans the
+// changes of every object kind.
+const PlanningID = "operations"
+
+// minMinor is the contract minor the provider needs: 26.8 added the NUMBER
+// attribute of HCL claims, which ttl_seconds, size and max use.
+const minMinor = 8
+
+// engineFeatures are the two-way features the engine takes part in.
+var engineFeatures = []string{
+	provider.DecodeSourceFeature,
+	provider.EncodeSourceFeature,
+	provider.HCLSourceFeature,
+	provider.HCLNumbersFeature,
+	provider.PlanningPolicyFeature,
+	provider.PlanningStatementStyleFeature,
+	provider.PlanningObjectContextFeature,
+	provider.DatabaseContextFeature,
+}
+
+// Description returns the provider description.
 func Description() *protocol.Description {
 	return &protocol.Description{
 		Revision:         provider.Revision,
-		MinContract:      &protocol.ContractVersion{Major: provider.Revision},
+		MinContract:      &protocol.ContractVersion{Major: provider.Revision, Minor: minMinor},
 		ProviderId:       ProviderID,
 		Version:          buildversion.Version(),
 		SemanticIdentity: semanticIdentity,
@@ -46,14 +67,28 @@ func Description() *protocol.Description {
 				ChangeKinds: []string{model.ChangeCollection, model.ChangeView, model.ChangeIndex},
 				Placement:   protocol.ModelComparison_OBJECTS,
 			}},
+			Planning: []*protocol.ModelPlanning{{
+				Id:             PlanningID,
+				ChangeKinds:    []string{model.ChangeCollection, model.ChangeView, model.ChangeIndex},
+				OperationKinds: model.ObjectKinds,
+				ContextKinds:   model.ObjectKinds,
+			}},
+			HclSource:    &protocol.HCLSourceDeclaration{Blocks: hclsource.Claims()},
+			Features:     engineFeatures,
 			ReleaseLines: releaseLines(),
 		}},
-		Features: []string{
+		Features: append([]string{
 			provider.InspectFeature,
 			provider.NormalizeValuesFeature,
 			provider.CompareModelsFeature,
 			provider.ErrorReasonsFeature,
-		},
+
+			// The declarative schema workflow.
+			provider.RenderFeature,
+			provider.ExecuteFeature,
+			provider.ConvertValuesFeature,
+			provider.PlanFeaturesFeature,
+		}, engineFeatures...),
 	}
 }
 

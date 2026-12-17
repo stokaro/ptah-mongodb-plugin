@@ -4,10 +4,12 @@ import (
 	"context"
 	"crypto/rand"
 	"errors"
+	"slices"
 	"sync"
 
 	"google.golang.org/grpc/codes"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
+	"ptah.run/provider-sdk/provider"
 	"ptah.run/provider-sdk/runtime"
 
 	"github.com/stokaro/ptah-mongodb-plugin/internal/address"
@@ -49,6 +51,11 @@ func (p *Provider) Open(ctx context.Context, request *protocol.OpenRequest) (*pr
 		Database:      target.Database,
 		ServerVersion: conn.Info.Version,
 		Identifiers:   identifierRules(),
+	}
+	// A host that did not list the database context feature refuses a
+	// session that carries one.
+	if slices.Contains(provider.HostFeatures(ctx), provider.DatabaseContextFeature) {
+		session.Context = databaseContext(target.Database)
 	}
 	p.mu.Lock()
 	p.sessions[session.GetId()] = conn

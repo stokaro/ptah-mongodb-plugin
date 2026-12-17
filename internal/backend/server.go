@@ -13,5 +13,14 @@ func Server() runtime.Server {
 		Inspector:       mongodb,
 		ValueNormalizer: mongodb,
 		ModelComparer:   mongodb,
+
+		// The declarative schema workflow.
+		Renderer:         mongodb,
+		Executor:         mongodb,
+		SourceDecoder:    mongodb,
+		SourceEncoder:    mongodb,
+		ValueConverter:   mongodb,
+		FeaturePlanner:   mongodb,
+		DatabaseContexts: mongodb,
 	}
 }

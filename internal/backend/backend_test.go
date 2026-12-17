@@ -18,26 +18,29 @@ import (
 )
 
 // The server offers exactly the services its description lists, and the
-// description is one the SDK accepts from a host that requires inspection.
+// description is one the SDK accepts from a host that requires inspection,
+// rendering and execution: the default the conformance command requires.
 func TestServer(t *testing.T) {
 	c := testcheck.New(t)
 
 	c.Assert(backend.Server().Validate(), qt.IsNil)
-	c.Assert(provider.ValidateDescription(backend.Description(), []string{provider.InspectFeature}), qt.IsNil)
+	c.Assert(provider.ValidateDescription(backend.Description(), []string{provider.InspectFeature, provider.RenderFeature, provider.ExecuteFeature}), qt.IsNil)
 	c.Assert(backend.Description().GetFeatures(), qt.DeepEquals, []string{
 		provider.InspectFeature, provider.NormalizeValuesFeature, provider.CompareModelsFeature, provider.ErrorReasonsFeature,
+		provider.RenderFeature, provider.ExecuteFeature, provider.ConvertValuesFeature, provider.PlanFeaturesFeature,
+		provider.DecodeSourceFeature, provider.EncodeSourceFeature, provider.HCLSourceFeature, provider.HCLNumbersFeature, provider.PlanningPolicyFeature, provider.PlanningStatementStyleFeature,
+		provider.PlanningObjectContextFeature, provider.DatabaseContextFeature,
 	})
 }
 
-// Ptah at contract 26.7 requires schema.render, units.execute and
-// sql.analyze of every provider it starts. MongoDB renders and analyzes no
-// SQL, so the provider lists none of them and such a host refuses it.
+// MongoDB analyzes no SQL, so a host that requires sql.analyze refuses the
+// provider.
 func TestDescription_RefusedByAHostThatRequiresSQL(t *testing.T) {
 	c := testcheck.New(t)
 
 	err := provider.ValidateDescription(backend.Description(), []string{provider.InspectFeature, provider.RenderFeature, provider.ExecuteFeature, provider.AnalyzeSQLFeature})
 
-	c.Assert(err, qt.ErrorMatches, `.*required feature "schema.render" is unavailable.*`)
+	c.Assert(err, qt.ErrorMatches, `.*required feature "sql.analyze" is unavailable.*`)
 }
 
 func payload(c *qt.C, encode func() ([]byte, error)) []byte {

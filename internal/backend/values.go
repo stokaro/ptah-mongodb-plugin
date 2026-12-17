@@ -19,13 +19,19 @@ import (
 func (p *Provider) NormalizeValues(_ context.Context, request *protocol.NormalizeValuesRequest) (*protocol.NormalizedValues, error) {
 	result := &protocol.NormalizedValues{Complete: true}
 	for i, input := range request.GetValues() {
-		value, err := values.Normalize(input)
+		value, err := normalize(input)
 		if err != nil {
 			return nil, runtime.ErrorWithReason(codes.InvalidArgument, fmt.Sprintf("value %d: %s", i, reasonOf(err)))
 		}
 		result.Values = append(result.Values, value)
 	}
 	return result, nil
+}
+
+// normalize checks one value. The HCL decoder normalizes the values it
+// decodes the same way, so the rules live in package values.
+func normalize(input *protocol.ValueInput) (*protocol.NormalizedValue, error) {
+	return values.Normalize(input)
 }
 
 // CompareModels compares the desired and observed collections, views and
