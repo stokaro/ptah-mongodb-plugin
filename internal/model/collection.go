@@ -149,7 +149,7 @@ func DecodeCollection(payload []byte, side Side) (Collection, error) {
 		return Collection{}, err
 	}
 	collection := Collection{Options: options}
-	if err := collection.decodeOwnership(doc, observed); err != nil {
+	if err := collection.decodeOwnership(doc, side); err != nil {
 		return Collection{}, err
 	}
 	observation, present := lookup(doc, "observed")
@@ -169,10 +169,10 @@ func DecodeCollection(payload []byte, side Side) (Collection, error) {
 // decodeOwnership reads the fields only a desired collection carries:
 // indexes, which is "all" when present, and renamedFrom, a collection name
 // of the same database other than nothing.
-func (c *Collection) decodeOwnership(doc bson.Raw, observed bool) error {
+func (c *Collection) decodeOwnership(doc bson.Raw, side Side) error {
 	indexes, hasIndexes := lookup(doc, "indexes")
 	renamed, hasRenamed := lookup(doc, "renamedFrom")
-	if observed && (hasIndexes || hasRenamed) {
+	if side == Observed && (hasIndexes || hasRenamed) {
 		return fmt.Errorf("%w: an observed collection carries no index ownership or rename; both are declarations", ErrPayload)
 	}
 	if hasIndexes {

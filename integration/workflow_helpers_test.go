@@ -224,8 +224,8 @@ func (h host) converged(c *qt.C, declarations []declaration) {
 func inspectedObjects(c *qt.C, state *protocol.ComparisonState) []string {
 	c.Helper()
 	subjects := make([]model.Subject, 0, len(state.GetRecords()))
-	timeSeries := map[string]bool{}
-	clustered := map[model.Subject]bool{}
+	timeSeries := make(map[string]bool)
+	clustered := make(map[model.Subject]bool)
 	for _, record := range state.GetRecords() {
 		subject, err := model.ParseIdentity(record.GetSubject())
 		c.Assert(err, qt.IsNil)

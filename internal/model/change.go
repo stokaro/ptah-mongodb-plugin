@@ -214,24 +214,9 @@ func (c Change) effect(kind string) effect {
 	before, after := operand(c.Before, kind), operand(c.After, kind)
 	switch c.Action {
 	case ActionCreate:
-		switch {
-		case kind == KindIndex && hasField(after, "expireAfterSeconds"):
-			return effect{protocol.ChangeSemantics_DESTRUCTIVE, "creates a TTL index, which deletes the documents it expires, existing ones included", true, false}
-		case kind == KindIndex && trueField(after, "unique"):
-			return effect{protocol.ChangeSemantics_BEHAVIORAL, "creates a unique index, which refuses duplicate writes and fails to build on duplicates", false, false}
-		default:
-			return effect{protocol.ChangeSemantics_ADDITIVE, "creates the " + shortKind(kind), false, false}
-		}
+		return createEffect(kind, after)
 	case ActionDrop:
-		switch {
-		case kind == KindCollection:
-			return effect{protocol.ChangeSemantics_DESTRUCTIVE, "drops the collection and every document in it", true, false}
-		case kind == KindIndex && trueField(before, "unique"):
-			return effect{protocol.ChangeSemantics_DESTRUCTIVE, "drops a unique index: the server stops refusing documents that share its key", false, false}
-		case kind == KindIndex && hasField(before, "expireAfterSeconds"):
-			return effect{protocol.ChangeSemantics_DESTRUCTIVE, "drops a TTL index: documents stop expiring, so data the retention removes is kept", false, false}
-		}
-		return effect{protocol.ChangeSemantics_BEHAVIORAL, "drops the " + shortKind(kind) + "; no stored document is removed", false, false}
+		return dropEffect(kind, before)
 	case ActionRename:
 		// What the rename changes besides the name is rated as a modify
 		// rates it, from the operands.
@@ -256,6 +241,39 @@ func (c Change) effect(kind string) effect {
 		return effect{protocol.ChangeSemantics_BEHAVIORAL, "drops the index and builds it again with the declared specification; queries have neither " +
 			"index until the build ends", false, true}
 	}
+	return modifyEffect(kind, before, after)
+}
+
+// createEffect is the effect of creating an object of kind with the after
+// operand.
+func createEffect(kind string, after bson.Raw) effect {
+	switch {
+	case kind == KindIndex && hasField(after, "expireAfterSeconds"):
+		return effect{protocol.ChangeSemantics_DESTRUCTIVE, "creates a TTL index, which deletes the documents it expires, existing ones included", true, false}
+	case kind == KindIndex && trueField(after, "unique"):
+		return effect{protocol.ChangeSemantics_BEHAVIORAL, "creates a unique index, which refuses duplicate writes and fails to build on duplicates", false, false}
+	default:
+		return effect{protocol.ChangeSemantics_ADDITIVE, "creates the " + shortKind(kind), false, false}
+	}
+}
+
+// dropEffect is the effect of dropping an object of kind that holds the
+// before operand.
+func dropEffect(kind string, before bson.Raw) effect {
+	switch {
+	case kind == KindCollection:
+		return effect{protocol.ChangeSemantics_DESTRUCTIVE, "drops the collection and every document in it", true, false}
+	case kind == KindIndex && trueField(before, "unique"):
+		return effect{protocol.ChangeSemantics_DESTRUCTIVE, "drops a unique index: the server stops refusing documents that share its key", false, false}
+	case kind == KindIndex && hasField(before, "expireAfterSeconds"):
+		return effect{protocol.ChangeSemantics_DESTRUCTIVE, "drops a TTL index: documents stop expiring, so data the retention removes is kept", false, false}
+	}
+	return effect{protocol.ChangeSemantics_BEHAVIORAL, "drops the " + shortKind(kind) + "; no stored document is removed", false, false}
+}
+
+// modifyEffect is the effect of changing an object of kind in place, from
+// the before operand to the after one.
+func modifyEffect(kind string, before, after bson.Raw) effect {
 	switch {
 	case kind == KindIndex && shortens(after, before, "expireAfterSeconds"):
 		return effect{protocol.ChangeSemantics_DESTRUCTIVE, "a new or shorter TTL deletes documents; restoring it does not bring them back", true, false}

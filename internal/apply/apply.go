@@ -266,8 +266,8 @@ var refusalReasons = map[int32]string{
 	// 9.0.9). In a replacement the drop before it applied, so the
 	// collection has no index of the name until the plan runs again.
 	11000: "documents share the index's key, so it is not built; resolve them and plan again",
-	359: "documents share a key; the index stays prepared and refuses new duplicates until they are resolved",
-	361: "the collection was dropped or replaced since the plan read it (CollectionUUIDMismatch); plan again",
+	359:   "documents share a key; the index stays prepared and refuses new duplicates until they are resolved",
+	361:   "the collection was dropped or replaced since the plan read it (CollectionUUIDMismatch); plan again",
 	// The 9.0 constraint level refuses a collection with a document its
 	// validator refuses (9.0.9; the server's text names the document).
 	12370902: "documents do not satisfy the validator; the collection stays at the strict level, prepared, with the validator the plan set, until they are corrected",

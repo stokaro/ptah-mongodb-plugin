@@ -53,15 +53,24 @@ func (r *run) precedes(earlier, later *change) bool {
 	case later.value.Action == model.ActionDrop && later.subject.Kind != model.KindIndex && earlier.subject.Kind == model.KindView:
 		return earlier.value.Action != model.ActionCreate && readsNamespace(earlier.value.Before, later.subject.Name)
 	case earlier.subject.Kind == model.KindIndex && later.subject.Kind == model.KindIndex && earlier.subject.Collection == later.subject.Collection:
-		created, dropped := indexKey(later.value.After), indexKey(earlier.value.Before)
-		if earlier.value.Action == model.ActionDrop && later.value.Action == model.ActionCreate {
-			return created != nil && slices.Equal(created, dropped)
-		}
-		created, dropped = indexKey(earlier.value.After), indexKey(later.value.Before)
-		return earlier.value.Action == model.ActionCreate && later.value.Action == model.ActionDrop && created != nil && !slices.Equal(created, dropped)
+		return indexPrecedes(earlier, later)
 	default:
 		return false
 	}
+}
+
+// indexPrecedes orders two index changes of one collection. A drop runs
+// before the creation of an index of its key pattern, since the server
+// refuses two indexes that differ only by name, and a creation runs before
+// the drop of an index of another key pattern, so queries keep an index
+// meanwhile.
+func indexPrecedes(earlier, later *change) bool {
+	if earlier.value.Action == model.ActionDrop && later.value.Action == model.ActionCreate {
+		created, dropped := indexKey(later.value.After), indexKey(earlier.value.Before)
+		return created != nil && slices.Equal(created, dropped)
+	}
+	created, dropped := indexKey(earlier.value.After), indexKey(later.value.Before)
+	return earlier.value.Action == model.ActionCreate && later.value.Action == model.ActionDrop && created != nil && !slices.Equal(created, dropped)
 }
 
 // needs reports whether a change reads the namespace name once it is made:

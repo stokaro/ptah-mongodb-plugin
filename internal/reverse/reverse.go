@@ -167,10 +167,11 @@ func undo(subject model.Subject, forward model.Change, left []byte) (*model.Chan
 		}
 		return &model.Change{Action: model.ActionCreate, After: restored}, "create the " + label + " the forward change drops, from its definition", nil
 	}
-	restored, desired, current, err := restoring(subject, forward, left)
+	back, err := restoring(subject, forward, left)
 	if err != nil {
 		return nil, "", err
 	}
+	restored, desired, current := back.payload, back.desired, back.current
 	fields := model.DifferingFields(desired.Project(), current.Project())
 	if forward.Action == model.ActionRename {
 		strategy := fmt.Sprintf("rename the collection back to %q", forward.From)
@@ -189,22 +190,30 @@ func undo(subject model.Subject, forward model.Change, left []byte) (*model.Chan
 	return &model.Change{Action: action, Before: left, After: restored, Fields: fields}, strategy, nil
 }
 
-// restoring returns the declaration of what the forward change found, that
-// declaration read, and what the forward change leaves, read.
-func restoring(subject model.Subject, forward model.Change, left []byte) ([]byte, model.Object, model.Object, error) {
+// restoration is what a reverse change restores: the declaration of what
+// the forward change found, that declaration read, and what the forward
+// change leaves, read.
+type restoration struct {
+	payload          []byte
+	desired, current model.Object
+}
+
+// restoring returns the restoration of the forward change of subject, which
+// leaves the observed payload left.
+func restoring(subject model.Subject, forward model.Change, left []byte) (restoration, error) {
 	restored, err := model.DesiredPayload(subject, forward.Before)
 	if err != nil {
-		return nil, model.Object{}, model.Object{}, err
+		return restoration{}, err
 	}
 	desired, err := model.DecodeObject(subject, restored, model.Desired)
 	if err != nil {
-		return nil, model.Object{}, model.Object{}, err
+		return restoration{}, err
 	}
 	current, err := model.DecodeObject(subject, left, model.Observed)
 	if err != nil {
-		return nil, model.Object{}, model.Object{}, err
+		return restoration{}, err
 	}
-	return restored, desired, current, nil
+	return restoration{payload: restored, desired: desired, current: current}, nil
 }
 
 // limitations are what the reverse of a change cannot recover: the

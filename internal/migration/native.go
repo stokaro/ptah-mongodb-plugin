@@ -127,14 +127,14 @@ func fieldsOf(doc bson.Raw, keys []string, what string) (map[string]bson.RawValu
 	if err != nil {
 		return nil, errors.New(what + " is not a document the format reads")
 	}
-	values := make(map[string]bson.RawValue, len(elements))
+	byKey := make(map[string]bson.RawValue, len(elements))
 	for _, element := range elements {
 		if !slices.Contains(keys, element.Key()) {
 			return nil, errors.New(what + " holds a field the format does not define")
 		}
-		values[element.Key()] = element.Value()
+		byKey[element.Key()] = element.Value()
 	}
-	return values, nil
+	return byKey, nil
 }
 
 func readReference(value bson.RawValue) (*protocol.Reference, error) {
@@ -142,7 +142,7 @@ func readReference(value bson.RawValue) (*protocol.Reference, error) {
 	if !ok {
 		return nil, errors.New("a native unit's owner is a document")
 	}
-	values, err := fieldsOf(doc, ownerKeys, "a native unit's owner")
+	fields, err := fieldsOf(doc, ownerKeys, "a native unit's owner")
 	if err != nil {
 		return nil, err
 	}
@@ -151,14 +151,14 @@ func readReference(value bson.RawValue) (*protocol.Reference, error) {
 		"engine": &owner.Engine, "database": &owner.Database, "catalog": &owner.Catalog, "schema": &owner.Schema,
 		"kind": &owner.Kind, "name": &owner.Name, "displayName": &owner.DisplayName,
 	} {
-		if value, set := values[key]; set {
+		if value, set := fields[key]; set {
 			if *target, ok = value.StringValueOK(); !ok {
 				return nil, errors.New("a native unit's owner holds strings")
 			}
 		}
 	}
 	for key, target := range map[string]*[]string{"path": &owner.Path, "overload": &owner.Overload} {
-		if value, set := values[key]; set {
+		if value, set := fields[key]; set {
 			if *target, err = stringList(value, "an owner's "+key); err != nil {
 				return nil, err
 			}

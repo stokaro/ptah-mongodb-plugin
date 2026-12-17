@@ -195,14 +195,10 @@ func DecodeOperation(kind string, payload []byte) (Operation, error) {
 		return Operation{}, fmt.Errorf("%w: an operation names one of the %s operations", ErrPayload, shortKind(kind))
 	}
 	o.Op = Op(op.StringValue())
-	if o.Collection, err = optionalString(doc, "collection"); err != nil {
-		return Operation{}, err
-	}
-	if o.To, err = optionalString(doc, "to"); err != nil {
-		return Operation{}, err
-	}
-	if o.Index, err = optionalString(doc, "index"); err != nil {
-		return Operation{}, err
+	for key, target := range map[string]*string{"collection": &o.Collection, "to": &o.To, "index": &o.Index} {
+		if *target, err = optionalString(doc, key); err != nil {
+			return Operation{}, err
+		}
 	}
 	for key, target := range map[string]*bson.Raw{"body": &o.Body, "was": &o.Was} {
 		if v, ok := lookup(doc, key); ok {
@@ -211,17 +207,10 @@ func DecodeOperation(kind string, payload []byte) (Operation, error) {
 			}
 		}
 	}
-	if gap, ok := lookup(doc, "gap"); ok {
-		if gap.Type != bson.TypeBoolean || !gap.Boolean() {
-			return Operation{}, fmt.Errorf("%w: gap is true or absent", ErrPayload)
+	for key, target := range map[string]*bool{"gap": &o.Gap, "rebuild": &o.Rebuild} {
+		if *target, err = optionalTrue(doc, key); err != nil {
+			return Operation{}, err
 		}
-		o.Gap = true
-	}
-	if rebuild, ok := lookup(doc, "rebuild"); ok {
-		if rebuild.Type != bson.TypeBoolean || !rebuild.Boolean() {
-			return Operation{}, fmt.Errorf("%w: rebuild is true or absent", ErrPayload)
-		}
-		o.Rebuild = true
 	}
 	if expect, ok := lookup(doc, "expect"); ok {
 		expectDoc, isDoc := expect.DocumentOK()
@@ -233,6 +222,18 @@ func DecodeOperation(kind string, payload []byte) (Operation, error) {
 		}
 	}
 	return o, o.Validate()
+}
+
+// optionalTrue reads a flag that is true when present.
+func optionalTrue(doc bson.Raw, key string) (bool, error) {
+	v, ok := lookup(doc, key)
+	if !ok {
+		return false, nil
+	}
+	if v.Type != bson.TypeBoolean || !v.Boolean() {
+		return false, fmt.Errorf("%w: %s is true or absent", ErrPayload, key)
+	}
+	return true, nil
 }
 
 func optionalString(doc bson.Raw, key string) (string, error) {

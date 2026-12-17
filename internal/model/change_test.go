@@ -198,7 +198,7 @@ func TestChangeSemantics_ReplacesOnlyAnIndex(t *testing.T) {
 		model.ActionReplace: {{Key: "action", Value: model.ActionReplace}, {Key: "before", Value: doc}, {Key: "after", Value: doc}, {Key: "fields", Value: bson.A{"x"}}},
 		model.ActionRename:  {{Key: "action", Value: model.ActionRename}, {Key: "before", Value: doc}, {Key: "after", Value: doc}, {Key: "from", Value: "a"}, {Key: "to", Value: "b"}},
 	}
-	got, want := map[string]bool{}, map[string]bool{}
+	got, want := make(map[string]bool), make(map[string]bool)
 	for _, kind := range model.ObjectKinds {
 		for action, payload := range payloads {
 			encoded, err := codec.EncodePayload(payload)

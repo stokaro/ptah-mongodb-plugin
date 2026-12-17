@@ -51,6 +51,23 @@ func absentValue(payload []byte) (bool, error) {
 	return true, nil
 }
 
+// absentObject reports whether payload declares subject's object absent,
+// and refuses an absent value that side or the object cannot carry.
+func absentObject(subject Subject, payload []byte, side Side) (bool, error) {
+	absent, err := absentValue(payload)
+	switch {
+	case err != nil || !absent:
+		return false, err
+	case side == Observed:
+		return false, fmt.Errorf("%w: an observed value is never absent; the server holds the object it describes", ErrPayload)
+	case subject.Kind == KindIndex && subject.Name == IDIndexName:
+		return false, fmt.Errorf("%w: the %s index exists with its collection and is never declared absent", ErrDeclaration, IDIndexName)
+	case !slices.Contains(ObjectKinds, subject.Kind):
+		return false, fmt.Errorf("%w: kind %q is not a MongoDB object kind", ErrReference, subject.Kind)
+	}
+	return true, nil
+}
+
 // Side says where a value comes from: a declaration or the server.
 type Side int
 
@@ -68,16 +85,10 @@ const (
 func DecodeObject(subject Subject, payload []byte, side Side) (Object, error) {
 	observed := side == Observed
 	object := Object{Subject: subject}
-	absent, err := absentValue(payload)
+	absent, err := absentObject(subject, payload, side)
 	switch {
 	case err != nil:
 		return Object{}, err
-	case absent && observed:
-		return Object{}, fmt.Errorf("%w: an observed value is never absent; the server holds the object it describes", ErrPayload)
-	case absent && subject.Kind == KindIndex && subject.Name == IDIndexName:
-		return Object{}, fmt.Errorf("%w: the %s index exists with its collection and is never declared absent", ErrDeclaration, IDIndexName)
-	case absent && !slices.Contains(ObjectKinds, subject.Kind):
-		return Object{}, fmt.Errorf("%w: kind %q is not a MongoDB object kind", ErrReference, subject.Kind)
 	case absent:
 		object.Absent = true
 		return object, nil
