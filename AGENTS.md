@@ -125,8 +125,8 @@ Ptah repositories; put repository-specific additions in a separate section.
   was read back from the database. Identify any required companion host change.
 - Disclose host-driven checks skipped because the required binaries were not
   supplied. Follow the [build and test](README.md#build-and-test) procedure,
-  including its draft-only `.github/host-ref` rule: remove that file before
-  a PR leaves draft. A run against an unmerged host ref establishes behavior
-  for that ref, not support in a released host.
+  including its `.github/host-ref` rule: remove that file when the host pull
+  request it names merges. A run against an unmerged host ref establishes
+  behavior for that ref, not support in a released host.
 - Use the existing [release procedure](README.md#releases) for changes that
   affect packaged artifacts.

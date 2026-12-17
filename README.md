@@ -144,7 +144,9 @@ PTAH_MONGODB_TEST_LINE=9.0 PTAH_MONGODB_TEST_TOPOLOGY=standalone PTAH_MONGODB_TE
 
 The host job of `.github/workflows/ci.yml` builds the newest qualifying Ptah
 release, Ptah's master and the `.github/host-ref` branch, and runs the host
-tests on both topologies of both lines.
+tests on both topologies of both lines. `.github/host-ref` stays while the
+host pull request from that branch is open; `.github/workflows/host-ref.yml`
+fails once none is, and the file has to go.
 
 The integration tests that need no server run with `-run OfflineSubprocess`.
 `PTAH_MONGODB_PROVIDER_BIN` names a prebuilt provider for the integration

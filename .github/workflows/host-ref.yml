@@ -1,9 +1,9 @@
 name: Host ref
-# .github/host-ref points a pull request's lint-contract ref leg at a host
-# branch that has not merged yet (see scripts/resolve-host.sh). On master the
-# file would point every later run at that branch, which is stale or deleted
-# once the host change merges. A draft may carry the file; a pull request that
-# is ready for review, and master itself, may not.
+# .github/host-ref points the ref legs of ci.yml at a host branch that has not
+# merged yet (see scripts/resolve-host.sh). The file may stay, on master too,
+# while a pull request of stokaro/ptah from that branch is open. Once the
+# branch has merged or its pull request has closed, every later run would
+# build a stale or deleted host, so the job fails until the file is removed.
 on:
   push:
     branches: [master]
@@ -17,19 +17,26 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: Refuse a host ref outside a draft
+      - name: Refuse a host ref whose pull request is not open
         shell: bash
         env:
-          EVENT: ${{ github.event_name }}
-          DRAFT: ${{ github.event.pull_request.draft }}
+          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
           if [ ! -f .github/host-ref ]; then
             exit 0
           fi
-          if [ "$EVENT" = pull_request ] && [ "$DRAFT" = true ]; then
-            echo "::notice file=.github/host-ref::This draft compares its lint contract with the host ref it names. Remove the file before the pull request leaves draft."
+          ref=$(grep -v -e '^[[:space:]]*#' -e '^[[:space:]]*$' .github/host-ref | head -n 1 | tr -d '[:space:]' || true)
+          # The value reaches an API query, so only the characters branch
+          # names use are let through, as resolve-host.sh does.
+          if ! [[ "$ref" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ && "$ref" != *..* ]]; then
+            echo "::error file=.github/host-ref::.github/host-ref names no branch of stokaro/ptah."
+            exit 1
+          fi
+          open=$(gh api "repos/stokaro/ptah/pulls?state=open&head=stokaro:${ref}" --jq 'length')
+          if [ "$open" -gt 0 ]; then
+            echo "::notice file=.github/host-ref::The ref legs build the host branch ${ref}, whose pull request is open. Remove the file when it merges."
             exit 0
           fi
-          echo "::error file=.github/host-ref::.github/host-ref must not reach master. Remove it once the host change it names has merged."
+          echo "::error file=.github/host-ref::No open pull request of stokaro/ptah comes from ${ref}. Remove .github/host-ref: the host change it names has merged or closed."
           exit 1

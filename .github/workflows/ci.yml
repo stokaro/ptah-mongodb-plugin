@@ -78,7 +78,7 @@ jobs:
   # release this provider runs on and blocks. The master leg reads Ptah's
   # master to show a change of the host's contract early; it does not block,
   # because the provider follows a host change in a change of its own. A ref
-  # leg reads the host branch .github/host-ref names, when a draft names one.
+  # leg reads the host branch .github/host-ref names, while the file names one.
   lint-contract:
     name: lint contract (${{ matrix.host }})
     runs-on: ubuntu-latest
