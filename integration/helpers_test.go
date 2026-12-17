@@ -7,6 +7,7 @@ import (
 	"crypto/rand"
 	"net/url"
 	"os"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -45,6 +46,10 @@ const (
 	// not. A test checks the server against it and expects what the mode
 	// does.
 	authVariable = "PTAH_MONGODB_TEST_AUTH"
+	// shardVariable is a MongoDB URI of a member of a shard's replica set, a
+	// mongod started with --shardsvr --replSet, of the release line
+	// lineVariable names. Its path is replaced as the path of uriVariable is.
+	shardVariable = "PTAH_MONGODB_TEST_SHARD_URI"
 )
 
 // server is the live server of the test environment.
@@ -64,6 +69,23 @@ func liveServer(c *qt.C) server {
 	c.Assert(err, qt.IsNil)
 	c.Cleanup(func() { _ = client.Disconnect(context.Background()) })
 	s.client = client
+	return s
+}
+
+// shardMember is the member of a shard's replica set of the test
+// environment, of the live server's release line.
+func shardMember(c *qt.C) server {
+	c.Helper()
+	live := liveServer(c)
+	s := server{uri: os.Getenv(shardVariable), line: live.line, topology: "replicaset", auth: "none"}
+	c.Assert(s.uri, qt.Not(qt.Equals), "", qt.Commentf("%s names a member of a shard's replica set", shardVariable))
+	client, err := mongo.Connect(options.Client().ApplyURI(s.uri).SetTimeout(time.Minute))
+	c.Assert(err, qt.IsNil)
+	c.Cleanup(func() { _ = client.Disconnect(context.Background()) })
+	s.client = client
+	build, err := s.run(c, "admin", bson.D{{Key: "buildInfo", Value: 1}})
+	c.Assert(err, qt.IsNil)
+	c.Assert(build.Lookup("version").StringValue(), qt.Matches, regexp.QuoteMeta(s.line)+`\..*`, qt.Commentf("%s names a server of line %s", shardVariable, s.line))
 	return s
 }
 

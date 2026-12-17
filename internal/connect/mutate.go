@@ -93,6 +93,13 @@ type Identity struct {
 	Version string
 	// Router reports a mongos: hello's msg is isdbgrid.
 	Router bool
+	// ShardMember reports a member of a shard's replica set or of the
+	// config servers' replica set, a mongod started with --shardsvr or
+	// --configsvr. hello says so with an isImplicitDefaultMajorityWC field,
+	// which it writes for any client, authenticated or not, there and on no
+	// other mongod: measured on 8.0.40 and 9.0.9 against a plain replica set
+	// member and a standalone server.
+	ShardMember bool
 	// FerretDB reports a server whose buildInfo carries a ferretdb field.
 	FerretDB bool
 	// Hosted names a hosted service that implements the MongoDB protocol on
@@ -130,12 +137,15 @@ func (c *Conn) Identify(ctx context.Context) (Identity, error) {
 
 // ReadIdentity reads what a server is from its hello and buildInfo replies
 // and the hosts of the address it was reached at. A mongos answers hello with
-// msg isdbgrid; FerretDB adds a field whose name starts with ferretdb to
+// msg isdbgrid; a shard or config server member adds
+// isImplicitDefaultMajorityWC to hello; FerretDB adds a field whose name
+// starts with ferretdb to
 // buildInfo; Amazon DocumentDB and Azure Cosmos DB are recognized by the
 // suffix of a host name, compared without regard to case.
 func ReadIdentity(hello, buildInfo bson.Raw, hosts []string) (Identity, error) {
 	msg, _ := hello.Lookup("msg").StringValueOK()
-	identity := Identity{Router: msg == "isdbgrid"}
+	_, member := hello.Lookup("isImplicitDefaultMajorityWC").BooleanOK()
+	identity := Identity{Router: msg == "isdbgrid", ShardMember: member}
 	identity.Version, _ = buildInfo.Lookup("version").StringValueOK()
 	elements, err := buildInfo.Elements()
 	if err != nil {

@@ -29,6 +29,11 @@ func TestReadIdentity_HappyPath(t *testing.T) {
 	}{
 		{"a mongod", `{"isWritablePrimary": true}`, `{"version": "9.0.9"}`, []string{"db.example.com:27017"}, connect.Identity{Version: "9.0.9"}},
 		{"a mongos", `{"isWritablePrimary": true, "msg": "isdbgrid"}`, `{"version": "8.0.40"}`, nil, connect.Identity{Version: "8.0.40", Router: true}},
+		{"a member of a shard's replica set, as 8.0.40 and 9.0.9 answer", `{"setName": "sh0", "isWritablePrimary": true, "isImplicitDefaultMajorityWC": true}`, `{"version": "9.0.9"}`, nil,
+			connect.Identity{Version: "9.0.9", ShardMember: true}},
+		{"a shard member whose implicit default write concern is not majority", `{"setName": "sh0", "isWritablePrimary": true, "isImplicitDefaultMajorityWC": false}`, `{"version": "8.0.40"}`, nil,
+			connect.Identity{Version: "8.0.40", ShardMember: true}},
+		{"a member of a plain replica set", `{"setName": "rs0", "isWritablePrimary": true}`, `{"version": "8.0.40"}`, nil, connect.Identity{Version: "8.0.40"}},
 		{"FerretDB 1", `{"isWritablePrimary": true}`, `{"version": "7.0.77", "ferretdbVersion": "v1.24.0"}`, nil, connect.Identity{Version: "7.0.77", FerretDB: true}},
 		{"FerretDB 2", `{"isWritablePrimary": true}`, `{"version": "7.0.77", "ferretdb": {"version": "v2.1.0"}}`, nil, connect.Identity{Version: "7.0.77", FerretDB: true}},
 		{"Amazon DocumentDB", `{"isWritablePrimary": true}`, `{"version": "5.0.0"}`, []string{"docs.cluster-c1.eu-west-1.docdb.amazonaws.com:27017"},

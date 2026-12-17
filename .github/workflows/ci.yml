@@ -132,6 +132,7 @@ jobs:
       PTAH_MONGODB_TEST_LINE: ${{ matrix.line }}
       PTAH_MONGODB_TEST_TOPOLOGY: standalone
       PTAH_MONGODB_TEST_AUTH: enforced
+      PTAH_MONGODB_TEST_SHARD_URI: mongodb://127.0.0.1:27018/?replicaSet=sh0
     services:
       mongodb:
         image: mongo:${{ matrix.line }}
@@ -150,6 +151,11 @@ jobs:
       - uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
+      # The member of a shard's replica set the provider must not change.
+      - name: Start a member of a shard's replica set
+        env:
+          IMAGE: mongo:${{ matrix.line }}
+        run: sh scripts/start-shard-member.sh "$IMAGE"
       - run: sh scripts/run-live-tests.sh
   # The same tests against a single-node replica set of each line. A service
   # container cannot be given a command, and mongod takes its replica set
@@ -169,6 +175,7 @@ jobs:
       PTAH_MONGODB_TEST_LINE: ${{ matrix.line }}
       PTAH_MONGODB_TEST_TOPOLOGY: replicaset
       PTAH_MONGODB_TEST_AUTH: none
+      PTAH_MONGODB_TEST_SHARD_URI: mongodb://127.0.0.1:27018/?replicaSet=sh0
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7
@@ -195,4 +202,9 @@ jobs:
           done
           echo "the replica set elected no primary" >&2
           exit 1
+      # The member of a shard's replica set the provider must not change.
+      - name: Start a member of a shard's replica set
+        env:
+          IMAGE: mongo:${{ matrix.line }}
+        run: sh scripts/start-shard-member.sh "$IMAGE"
       - run: sh scripts/run-live-tests.sh

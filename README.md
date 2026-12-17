@@ -230,9 +230,14 @@ Outcomes:
 
 - Before the first command of a batch, whether it holds planned operations,
   the units of a migration file or both, the provider refuses to change a
-  mongos, a FerretDB server (a `ferretdb` field in `buildInfo`), and an
-  address whose hosts are Amazon DocumentDB or Azure Cosmos DB. Inspection
-  still works there.
+  mongos, a member of a shard's or the config servers' replica set, a
+  FerretDB server (a `ferretdb` field in `buildInfo`), and an address whose
+  hosts are Amazon DocumentDB or Azure Cosmos DB. It prepares no history and
+  takes no lock there either. Inspection still works there. A shard or
+  config server member is told apart by `hello`, which any client may run:
+  on 8.0.40 and 9.0.9 its reply carries `isImplicitDefaultMajorityWC` on a
+  mongod started with `--shardsvr` or `--configsvr`, and on no other
+  mongod.
 - A stale precondition, or a server error that proves the command did
   nothing, stops the batch: `NOT_APPLIED` when it is the first unit,
   `PARTIAL` after others ran.
@@ -527,6 +532,7 @@ expect of it; a live test without them fails rather than skips:
 | `PTAH_MONGODB_TEST_LINE` | `8.0` or `9.0`, the server's release line |
 | `PTAH_MONGODB_TEST_TOPOLOGY` | `standalone` or `replicaset` |
 | `PTAH_MONGODB_TEST_AUTH` | `enforced` when the server checks privileges, `none` otherwise |
+| `PTAH_MONGODB_TEST_SHARD_URI` | a URI of a member of a shard's replica set of the same line, which the provider must not change |
 
 With `enforced`, the URI carries a root login with `authSource=admin`, and the
 privilege test creates users with limited roles in its database.
@@ -534,14 +540,18 @@ privilege test creates users with limited roles in its database.
 ```sh
 docker run -d --name mongodb -p 27017:27017 \
   -e MONGO_INITDB_ROOT_USERNAME=root -e MONGO_INITDB_ROOT_PASSWORD=secret mongo:9.0
+sh scripts/start-shard-member.sh mongo:9.0
 PTAH_MONGODB_TEST_URI='mongodb://root:secret@127.0.0.1:27017/?authSource=admin' \
+PTAH_MONGODB_TEST_SHARD_URI='mongodb://127.0.0.1:27018/?replicaSet=sh0' \
 PTAH_MONGODB_TEST_LINE=9.0 PTAH_MONGODB_TEST_TOPOLOGY=standalone PTAH_MONGODB_TEST_AUTH=enforced \
   GOWORK=off sh scripts/run-live-tests.sh
 ```
 
 For a single-node replica set, start `mongod --replSet rs0 --bind_ip_all`,
 run `rs.initiate` with the address the tests connect to, and add
-`?replicaSet=rs0` to the URI. `.github/workflows/ci.yml` runs both topologies
+`?replicaSet=rs0` to the URI. `scripts/start-shard-member.sh` starts the
+shard member, `mongod --shardsvr --replSet sh0`, in a container named
+`mongodb-shard` on port 27018. `.github/workflows/ci.yml` runs both topologies
 of both lines. `scripts/run-live-tests.sh` needs `jq`, and fails a run in
 which any test skipped.
 

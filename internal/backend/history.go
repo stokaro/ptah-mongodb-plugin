@@ -9,6 +9,7 @@ import (
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 	"ptah.run/provider-sdk/runtime"
 
+	"github.com/stokaro/ptah-mongodb-plugin/internal/apply"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/connect"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/history"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/model"
@@ -138,7 +139,8 @@ func transactionView(ctx context.Context, conn *connect.Conn, tx *transaction, t
 
 // PrepareHistory creates the history collection when it is missing and
 // the table's document when it is missing, and verifies what exists. It
-// never changes a revision.
+// never changes a revision, and it refuses a server the provider changes
+// nothing on before it sends a write.
 func (p *Provider) PrepareHistory(ctx context.Context, request *protocol.PrepareHistoryRequest) (*protocol.HistoryResult, error) {
 	scope := request.GetScope()
 	result := func(outcome protocol.HistoryResult_Outcome, reason string) (*protocol.HistoryResult, error) {
@@ -152,6 +154,9 @@ func (p *Provider) PrepareHistory(ctx context.Context, request *protocol.Prepare
 		return nil, err
 	}
 	defer state.mu.Unlock()
+	if reason := apply.Refusal(ctx, conn); reason != "" {
+		return result(protocol.HistoryResult_REFUSED, reason)
+	}
 	if err := conn.PrepareStorage(ctx, model.HistoryStorage); err != nil {
 		switch {
 		case errors.Is(err, connect.ErrForeignStorage):

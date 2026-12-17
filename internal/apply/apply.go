@@ -28,9 +28,14 @@ import (
 	"github.com/stokaro/ptah-mongodb-plugin/internal/model"
 )
 
+// Identifier says what server a session is connected to.
+type Identifier interface {
+	Identify(ctx context.Context) (connect.Identity, error)
+}
+
 // Server is the session Execute runs on.
 type Server interface {
-	Identify(ctx context.Context) (connect.Identity, error)
+	Identifier
 	CompatibilityVersion(ctx context.Context) (string, error)
 	Namespace(ctx context.Context, name string) (connect.Namespace, bool, error)
 	Index(ctx context.Context, collection, name string) (bson.Raw, bool, error)
@@ -276,21 +281,40 @@ func cause(err error) string {
 	return "the read failed"
 }
 
-// refuseServer returns why the batch must not run on server, or "". The
-// product and topology refusal holds for every unit; the version checks are
-// those the planned operations carry.
-func refuseServer(ctx context.Context, server Server, units []Unit) string {
+// Refusal returns why the provider must change nothing through server, or
+// "": a mongos, a member of a shard's or the config servers' replica set, or
+// a product that only speaks the MongoDB protocol. Every change the provider
+// makes asks first, with commands any client may run, and a server it cannot
+// identify is refused too.
+func Refusal(ctx context.Context, server Identifier) string {
+	_, reason := identify(ctx, server)
+	return reason
+}
+
+func identify(ctx context.Context, server Identifier) (connect.Identity, string) {
 	identity, err := server.Identify(ctx)
-	if err != nil {
-		return "the server could not be identified before the first command: " + cause(err)
-	}
 	switch {
+	case err != nil:
+		return identity, "the server could not be identified before the first command: " + cause(err)
 	case identity.Router:
-		return "the session is connected to a mongos; the provider changes no sharded cluster"
+		return identity, "the session is connected to a mongos; the provider changes no sharded cluster"
+	case identity.ShardMember:
+		return identity, "the session is connected to a member of a shard or of the config servers; the provider changes no sharded cluster"
 	case identity.FerretDB:
-		return "the server is FerretDB, which implements the MongoDB protocol on another engine; the provider changes MongoDB servers only"
+		return identity, "the server is FerretDB, which implements the MongoDB protocol on another engine; the provider changes MongoDB servers only"
 	case identity.Hosted != "":
-		return "the address names " + identity.Hosted + ", which implements the MongoDB protocol on another engine; the provider changes MongoDB servers only"
+		return identity, "the address names " + identity.Hosted + ", which implements the MongoDB protocol on another engine; the provider changes MongoDB servers only"
+	}
+	return identity, ""
+}
+
+// refuseServer returns why the batch must not run on server, or "": the
+// refusal of every change, then the version checks the planned operations
+// carry.
+func refuseServer(ctx context.Context, server Server, units []Unit) string {
+	identity, reason := identify(ctx, server)
+	if reason != "" {
+		return reason
 	}
 	for _, unit := range units {
 		operation := unit.Operation

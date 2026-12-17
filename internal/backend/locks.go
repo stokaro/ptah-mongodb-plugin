@@ -10,6 +10,7 @@ import (
 	"go.mongodb.org/mongo-driver/v2/bson"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 
+	"github.com/stokaro/ptah-mongodb-plugin/internal/apply"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/buildversion"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/connect"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/model"
@@ -56,7 +57,8 @@ const (
 // TryLock inserts the lock document, which names the handle's owner token
 // and the process that holds it. The insertion succeeds only when no
 // document of the lock's name exists, so of two sessions that ask at once,
-// one acquires and the other finds the lock BUSY. The document never
+// one acquires and the other finds the lock BUSY. A server the provider
+// changes nothing on is refused before anything is written. The document never
 // expires: a lock is given back by ReleaseLock, by closing the session, or
 // by an operator.
 func (p *Provider) TryLock(ctx context.Context, request *protocol.LockRequest) (*protocol.LockResult, error) {
@@ -68,6 +70,9 @@ func (p *Provider) TryLock(ctx context.Context, request *protocol.LockRequest) (
 	scope := request.GetScope()
 	if _, used := state.locks[scope.GetLockId()]; used {
 		return lockResult(request, protocol.LockResult_NOT_ACQUIRED, reasonLockUsed), nil
+	}
+	if reason := apply.Refusal(ctx, conn); reason != "" {
+		return lockResult(request, protocol.LockResult_NOT_ACQUIRED, reason), nil
 	}
 	handle := &lockHandle{name: scope.GetName(), token: rand.Text(), state: lockUncertain}
 	state.locks[scope.GetLockId()] = handle

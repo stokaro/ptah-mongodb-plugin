@@ -203,6 +203,13 @@ func TestExecute_FailurePath(t *testing.T) {
 			reason:     "the session is connected to a mongos; the provider changes no sharded cluster",
 		},
 		{
+			name:       "a member of a shard's replica set",
+			server:     server{identity: connect.Identity{Version: "9.0.9", ShardMember: true}},
+			operations: []model.Operation{createUsers()},
+			outcome:    protocol.Execution_NOT_APPLIED,
+			reason:     "the session is connected to a member of a shard or of the config servers; the provider changes no sharded cluster",
+		},
+		{
 			name:       "FerretDB",
 			server:     server{identity: connect.Identity{Version: "7.0.77", FerretDB: true}},
 			operations: []model.Operation{createUsers()},

@@ -133,6 +133,13 @@ func TestExecuteBatch_FailurePath(t *testing.T) {
 			reason:  "the session is connected to a mongos; the provider changes no sharded cluster",
 		},
 		{
+			name:    "a shard member, refused before a document operation",
+			server:  server{identity: connect.Identity{Version: "9.0.9", ShardMember: true}},
+			units:   []unit{ran(apply.Applied, "", "inserted 1 documents")},
+			outcome: protocol.Execution_NOT_APPLIED,
+			reason:  "the session is connected to a member of a shard or of the config servers; the provider changes no sharded cluster",
+		},
+		{
 			name:    "a document operation proven to change nothing, after a planned one",
 			server:  server{identity: mongo90},
 			units:   []unit{planned(createUsers()), ran(apply.NotApplied, "the assertion failed", "")},
@@ -172,6 +179,34 @@ func TestExecuteBatch_FailurePath(t *testing.T) {
 			c.Assert(failed.Reason, qt.Equals, test.reason)
 			c.Assert(result.GetOutcome(), qt.Equals, test.outcome)
 			c.Assert(s.sent, qt.DeepEquals, test.sent)
+		})
+	}
+}
+
+// A server the provider changes nothing on is told apart by what hello and
+// buildInfo say; any other is not refused.
+func TestRefusal(t *testing.T) {
+	tests := []struct {
+		name   string
+		server server
+		reason string
+	}{
+		{"a mongod", server{identity: mongo90}, ""},
+		{"a mongos", server{identity: connect.Identity{Version: "8.0.40", Router: true}}, "the session is connected to a mongos; the provider changes no sharded cluster"},
+		{"a shard member", server{identity: connect.Identity{Version: "8.0.40", ShardMember: true}},
+			"the session is connected to a member of a shard or of the config servers; the provider changes no sharded cluster"},
+		{"Azure Cosmos DB", server{identity: connect.Identity{Version: "4.2.0", Hosted: "Azure Cosmos DB"}},
+			"the address names Azure Cosmos DB, which implements the MongoDB protocol on another engine; the provider changes MongoDB servers only"},
+		{"a server that cannot be identified", server{identifyErr: connect.ErrUnavailable},
+			"the server could not be identified before the first command: the MongoDB server did not answer"},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := testcheck.New(t)
+			s := test.server
+
+			c.Assert(apply.Refusal(context.Background(), &s), qt.Equals, test.reason)
+			c.Assert(s.sent, qt.HasLen, 0)
 		})
 	}
 }
