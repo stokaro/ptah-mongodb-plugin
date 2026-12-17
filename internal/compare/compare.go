@@ -1,0 +1,232 @@
+// Package compare decides what separates a desired MongoDB schema from the
+// observed one: which collections, views and indexes to create, drop, change
+// in place or rebuild, and which differences it cannot decide.
+//
+// One comparison owns all three object kinds, so it sees a collection and a
+// view that want the same name, an index whose collection is a view, and the
+// collation an index inherits from its collection. It never drops what
+// MongoDB owns (system collections, the _id index) and never acts on what
+// coverage does not establish: a desired object the server was not inspected
+// for is undecided rather than created, and an observed object the
+// declaration does not speak for is left alone rather than dropped.
+package compare
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+
+	"google.golang.org/protobuf/proto"
+	protocol "ptah.run/provider-sdk/protocol/experimental"
+
+	"github.com/stokaro/ptah-mongodb-plugin/internal/codec"
+	"github.com/stokaro/ptah-mongodb-plugin/internal/model"
+)
+
+// ErrRecord reports a comparison record the provider cannot read.
+var ErrRecord = errors.New("invalid comparison record")
+
+// entry is one object of one side.
+type entry struct {
+	object  model.Object
+	payload []byte
+}
+
+// side is the objects of one representation, keyed by subject.
+type side struct {
+	objects  map[model.Subject]entry
+	coverage *protocol.ComparisonCoverage
+}
+
+// Comparer compares desired and observed states for one provider.
+type Comparer struct {
+	// ProviderID is the provider identifier the change envelopes carry.
+	ProviderID string
+}
+
+// Compare answers request. It refuses a record it cannot read; every other
+// outcome is a complete reply whose undecided entries say what it could not
+// decide.
+func (c Comparer) Compare(request *protocol.CompareModelsRequest) (*protocol.ComparedModels, error) {
+	desired, err := readSide(request.GetDesired(), model.Desired)
+	if err != nil {
+		return nil, err
+	}
+	current, err := readSide(request.GetCurrent(), model.Observed)
+	if err != nil {
+		return nil, err
+	}
+	run := &comparison{kinds: request.GetKinds(), desired: desired, current: current, exclusions: request.GetExclusions()}
+	run.compare()
+	result := &protocol.ComparedModels{Complete: true, Desired: proto.CloneOf(request.GetDesired()), Undecided: run.undecided}
+	for i, planned := range run.changes {
+		value, err := c.changeValue(strconv.Itoa(i), planned)
+		if err != nil {
+			return nil, err
+		}
+		result.Changes = append(result.Changes, &protocol.ComparedChange{Kind: planned.subject.Kind, Subject: planned.subject.Identity(), Value: value})
+	}
+	return result, nil
+}
+
+func readSide(state *protocol.ComparisonState, from model.Side) (side, error) {
+	result := side{objects: make(map[model.Subject]entry, len(state.GetRecords())), coverage: state.GetCoverage()}
+	for _, record := range state.GetRecords() {
+		subject, err := subjectOf(record.GetSubject())
+		if err != nil {
+			return side{}, err
+		}
+		if record.GetKind() != subject.Kind || record.GetValue().GetValue().GetKind() != subject.Kind {
+			return side{}, fmt.Errorf("%w: %s: the record's value is not of the subject's kind", ErrRecord, subject)
+		}
+		payload := record.GetValue().GetValue().GetPayload()
+		object, err := model.DecodeObject(subject, payload, from)
+		if err != nil {
+			return side{}, fmt.Errorf("%w: %s: %w", ErrRecord, subject, err)
+		}
+		result.objects[subject] = entry{object: object, payload: payload}
+	}
+	return result, nil
+}
+
+// subjectOf reads a comparison identity as a subject, by the normalized
+// spelling of each part.
+func subjectOf(identity *protocol.ComparisonIdentity) (model.Subject, error) {
+	ref := &protocol.Reference{Engine: model.Engine, Kind: identity.GetKind(), Database: identity.GetDatabase().GetNormalized(),
+		Catalog: identity.GetCatalog().GetNormalized(), Schema: identity.GetSchema().GetNormalized(), Name: identity.GetName().GetNormalized()}
+	for _, part := range identity.GetPath() {
+		ref.Path = append(ref.Path, part.GetNormalized())
+	}
+	if identity.GetParent() != nil || len(identity.GetSignature()) != 0 {
+		return model.Subject{}, fmt.Errorf("%w: a MongoDB object has no parent or signature", ErrRecord)
+	}
+	subject, err := model.ParseReference(ref)
+	if err != nil {
+		return model.Subject{}, fmt.Errorf("%w: %w", ErrRecord, err)
+	}
+	return subject, nil
+}
+
+// planned is a change the comparison decided.
+type planned struct {
+	subject model.Subject
+	change  model.Change
+}
+
+type comparison struct {
+	kinds     []string
+	desired   side
+	current   side
+	changes   []planned
+	undecided []*protocol.ComparisonUndecided
+	// dropped are the collections and views a planned change drops.
+	dropped map[model.Subject]bool
+	// exclusions name objects the comparison leaves alone on both sides.
+	exclusions []*protocol.ComparisonExclusion
+}
+
+// excluded reports whether an exclusion names subject: its kind and its
+// exact name. An excluded object is neither created, changed nor dropped.
+func (r *comparison) excluded(subject model.Subject) bool {
+	return slices.ContainsFunc(r.exclusions, func(exclusion *protocol.ComparisonExclusion) bool {
+		return exclusion.GetKind() == subject.Kind && exclusion.GetName() == subject.Name
+	})
+}
+
+func (r *comparison) compare() {
+	r.dropped = make(map[model.Subject]bool)
+	for _, kind := range model.ObjectKinds {
+		if !slices.Contains(r.kinds, kind) {
+			continue
+		}
+		for _, subject := range r.subjects(kind) {
+			if r.excluded(subject) {
+				continue
+			}
+			desired, inDesired := r.desired.objects[subject]
+			current, inCurrent := r.current.objects[subject]
+			switch {
+			case inDesired && inCurrent:
+				r.comparePair(subject, desired, current)
+			case inDesired:
+				r.compareDesiredOnly(subject, desired)
+			default:
+				r.compareCurrentOnly(subject, current)
+			}
+		}
+	}
+}
+
+// subjects returns the subjects of kind on either side, ordered by
+// collection and name.
+func (r *comparison) subjects(kind string) []model.Subject {
+	var subjects []model.Subject
+	for _, objects := range []map[model.Subject]entry{r.desired.objects, r.current.objects} {
+		for subject := range objects {
+			if subject.Kind == kind && !slices.Contains(subjects, subject) {
+				subjects = append(subjects, subject)
+			}
+		}
+	}
+	slices.SortFunc(subjects, func(a, b model.Subject) int {
+		return cmp.Or(cmp.Compare(a.Database, b.Database), cmp.Compare(a.Collection, b.Collection), cmp.Compare(a.Name, b.Name))
+	})
+	return subjects
+}
+
+func (r *comparison) plan(subject model.Subject, change model.Change) {
+	r.changes = append(r.changes, planned{subject: subject, change: change})
+	if change.Action == model.ActionDrop && subject.Kind != model.KindIndex {
+		r.dropped[subject] = true
+	}
+}
+
+func (r *comparison) undecide(subject model.Subject, reason string) {
+	r.undecided = append(r.undecided, &protocol.ComparisonUndecided{Kind: subject.Kind, Subject: subject.Identity(), Reason: reason})
+}
+
+func (c Comparer) changeValue(id string, p planned) (*protocol.NormalizedValue, error) {
+	payload, err := p.change.Payload()
+	if err != nil {
+		return nil, err
+	}
+	kind := model.ChangeKind(p.subject.Kind)
+	changeModel := model.Model(kind, protocol.ValueInput_CHANGE)
+	projection, err := codec.FormatCanonical(payload)
+	if err != nil {
+		return nil, err
+	}
+	owner := p.subject.Reference()
+	return &protocol.NormalizedValue{
+		Id: id,
+		Value: &protocol.Envelope{ProviderId: c.ProviderID, Kind: kind, SchemaVersion: model.SchemaVersion, Encoding: codec.PayloadEncoding,
+			Owner: owner, Payload: payload, DefinitionSha256: changeModel.GetDefinitionSha256()},
+		NormalizedOwner:     proto.CloneOf(owner),
+		CanonicalFormat:     changeModel.GetCanonicalFormat(),
+		CanonicalProjection: projection,
+		ChangeSemantics:     p.change.Semantics(p.subject.Kind),
+	}, nil
+}
+
+// ReadChange reads the payload of a change to subject and checks that the
+// values it carries are an observed value before and a desired value after
+// of subject's kind.
+func ReadChange(subject model.Subject, payload []byte) (model.Change, error) {
+	change, err := model.DecodeChange(subject.Kind, payload)
+	if err != nil {
+		return model.Change{}, err
+	}
+	if change.Before != nil {
+		if _, err := model.DecodeObject(subject, change.Before, model.Observed); err != nil {
+			return model.Change{}, fmt.Errorf("before: %w", err)
+		}
+	}
+	if change.After != nil {
+		if _, err := model.DecodeObject(subject, change.After, model.Desired); err != nil {
+			return model.Change{}, fmt.Errorf("after: %w", err)
+		}
+	}
+	return change, nil
+}

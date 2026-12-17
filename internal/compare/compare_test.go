@@ -1,0 +1,502 @@
+package compare_test
+
+import (
+	"strings"
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+	protocol "ptah.run/provider-sdk/protocol/experimental"
+
+	"github.com/stokaro/ptah-mongodb-plugin/internal/codec"
+	"github.com/stokaro/ptah-mongodb-plugin/internal/compare"
+	"github.com/stokaro/ptah-mongodb-plugin/internal/model"
+	"github.com/stokaro/ptah-mongodb-plugin/internal/testcheck"
+)
+
+const database = "app"
+
+// object is one record of a test side: kind, collection (for an index),
+// name, and the options or specification as canonical Extended JSON.
+type object struct {
+	kind, collection, name, doc string
+}
+
+func collection(name, options string) object { return object{model.KindCollection, "", name, options} }
+func view(name, options string) object       { return object{model.KindView, "", name, options} }
+func index(collection, name, spec string) object {
+	return object{model.KindIndex, collection, name, spec}
+}
+
+func (o object) subject() model.Subject {
+	return model.Subject{Kind: o.kind, Database: database, Collection: o.collection, Name: o.name}
+}
+
+func records(c *qt.C, objects []object, observed bool) []*protocol.ComparisonRecord {
+	c.Helper()
+	var out []*protocol.ComparisonRecord
+	for _, o := range objects {
+		doc, err := codec.ParseCanonical([]byte(o.doc), codec.Authored)
+		c.Assert(err, qt.IsNil, qt.Commentf("%s", o.doc))
+		var payload []byte
+		switch o.kind {
+		case model.KindCollection:
+			collection := model.Collection{Options: doc}
+			collection.Observed = map[bool]*model.CollectionObservation{true: {Type: "collection"}}[observed]
+			payload, err = collection.Payload()
+		case model.KindView:
+			payload, err = model.View{Options: doc}.Payload()
+		default:
+			payload, err = model.Index{Spec: doc}.Payload()
+		}
+		c.Assert(err, qt.IsNil)
+		subject := o.subject()
+		out = append(out, &protocol.ComparisonRecord{
+			Subject: subject.Identity(), Kind: subject.Kind,
+			Value: &protocol.NormalizedValue{Value: &protocol.Envelope{Kind: subject.Kind, Payload: payload}, NormalizedOwner: subject.Reference()},
+		})
+	}
+	return out
+}
+
+// coverage says the database was read whole, or with state when that is
+// not COMPLETE; everything outside it is uninspected.
+func coverage(representation protocol.ValueInput_Representation, state protocol.ModelKnowledge_State) *protocol.ComparisonCoverage {
+	result := &protocol.ComparisonCoverage{}
+	knowledge := &protocol.ModelKnowledge{State: state}
+	if state != protocol.ModelKnowledge_COMPLETE {
+		knowledge.Reason = "the test did not read it"
+	}
+	for _, kind := range model.ObjectKinds {
+		result.Kinds = append(result.Kinds, &protocol.ComparisonKindCoverage{
+			Model: model.Model(kind, representation),
+			Sources: []*protocol.ComparisonKnowledgeSource{{
+				Outside: &protocol.ModelKnowledge{State: protocol.ModelKnowledge_UNINSPECTED, Reason: "outside the database"},
+				Regions: []*protocol.ComparisonRegion{{
+					Scope:     &protocol.ComparisonNamespace{Database: &protocol.ComparisonPart{Source: database, Normalized: database}},
+					Knowledge: knowledge,
+				}},
+			}},
+		})
+	}
+	return result
+}
+
+type sides struct {
+	desired, current           []object
+	desiredKnown, currentKnown protocol.ModelKnowledge_State
+	exclusions                 []*protocol.ComparisonExclusion
+}
+
+func run(c *qt.C, s sides) (*protocol.ComparedModels, error) {
+	c.Helper()
+	request := &protocol.CompareModelsRequest{
+		Engine: model.Engine, ComparisonId: "objects", Kinds: model.ObjectKinds, Exclusions: s.exclusions,
+		Desired: &protocol.ComparisonState{Representation: protocol.ValueInput_DESIRED, Records: records(c, s.desired, false),
+			Coverage: coverage(protocol.ValueInput_DESIRED, s.desiredKnown)},
+		Current: &protocol.ComparisonState{Representation: protocol.ValueInput_OBSERVED, Records: records(c, s.current, true),
+			Coverage: coverage(protocol.ValueInput_OBSERVED, s.currentKnown)},
+	}
+	return compare.Comparer{ProviderID: "example.org/mongodb"}.Compare(request)
+}
+
+// summary renders the changes as "action kind collection/name [fields]" and
+// the undecided entries as "undecided kind collection/name".
+func summary(c *qt.C, result *protocol.ComparedModels) []string {
+	c.Helper()
+	var out []string
+	for _, change := range result.GetChanges() {
+		subject, err := model.ParseReference(change.GetValue().GetValue().GetOwner())
+		c.Assert(err, qt.IsNil)
+		decoded, err := model.DecodeChange(subject.Kind, change.GetValue().GetValue().GetPayload())
+		c.Assert(err, qt.IsNil)
+		line := decoded.Action + " " + label(subject)
+		if len(decoded.Fields) != 0 {
+			line += " [" + strings.Join(decoded.Fields, " ") + "]"
+		}
+		out = append(out, line)
+	}
+	for _, undecided := range result.GetUndecided() {
+		out = append(out, "undecided "+strings.TrimPrefix(undecided.GetKind(), "ptah.run/mongodb/")+" "+identityLabel(undecided.GetSubject()))
+	}
+	return out
+}
+
+func label(s model.Subject) string {
+	name := s.Name
+	if s.Collection != "" {
+		name = s.Collection + "/" + name
+	}
+	return strings.TrimPrefix(s.Kind, "ptah.run/mongodb/") + " " + name
+}
+
+func identityLabel(identity *protocol.ComparisonIdentity) string {
+	name := identity.GetName().GetNormalized()
+	for _, part := range identity.GetPath() {
+		name = part.GetNormalized() + "/" + name
+	}
+	return name
+}
+
+const (
+	complete    = protocol.ModelKnowledge_COMPLETE
+	uninspected = protocol.ModelKnowledge_UNINSPECTED
+)
+
+var (
+	idIndex      = `{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"}`
+	validator    = `{"validator":{"$jsonSchema":{"required":["email"]}}}`
+	emailDecl    = `{"key":{"email":{"$numberInt":"1"}},"unique":true}`
+	emailIndex   = `{"v":{"$numberInt":"2"},"key":{"email":{"$numberInt":"1"}},"name":"email_1","unique":true}`
+	activeView   = `{"viewOn":"users","pipeline":[{"$match":{"active":true}}]}`
+	ttl60Index   = `{"v":{"$numberInt":"2"},"key":{"at":{"$numberInt":"1"}},"name":"at_1","expireAfterSeconds":{"$numberInt":"60"}}`
+	usersCurrent = []object{collection("users", validator), index("users", "_id_", idIndex), index("users", "email_1", emailIndex)}
+)
+
+func TestCompare_HappyPath(t *testing.T) {
+	for _, test := range []struct {
+		name  string
+		sides sides
+		want  []string
+	}{
+		{
+			"a declaration the server matches",
+			sides{
+				desired: []object{collection("users", validator), index("users", "email_1", emailDecl), view("active", activeView)},
+				current: append([]object{view("active", activeView)}, usersCurrent...), desiredKnown: complete, currentKnown: complete,
+			},
+			nil,
+		},
+		{
+			"server defaults written out",
+			sides{
+				desired: []object{collection("users", `{"validator":{"$jsonSchema":{"required":["email"]}},"validationLevel":"strict","validationAction":"error","capped":false}`),
+					index("users", "email_1", `{"key":{"email":{"$numberLong":"1"}},"unique":true,"hidden":false}`)},
+				current: usersCurrent, desiredKnown: complete, currentKnown: complete,
+			},
+			nil,
+		},
+		{
+			"objects the server lacks",
+			sides{
+				desired:      []object{collection("users", validator), index("users", "_id_", `{"key":{"_id":{"$numberInt":"1"}}}`), index("users", "email_1", emailDecl), view("active", activeView)},
+				desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"create collection users", "create view active", "create index users/email_1"},
+		},
+		{
+			"objects the declaration lacks",
+			sides{
+				current:      append([]object{view("active", activeView), collection("logs", `{}`), index("logs", "_id_", idIndex)}, usersCurrent...),
+				desired:      []object{collection("users", validator), index("users", "_id_", `{"key":{"_id":{"$numberInt":"1"}}}`)},
+				desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"drop collection logs", "drop view active", "drop index users/email_1"},
+		},
+		{
+			"a server that was not inspected",
+			sides{desired: []object{collection("users", validator)}, desiredKnown: complete, currentKnown: uninspected},
+			[]string{"undecided collection users"},
+		},
+		{
+			"a declaration that does not speak for the database",
+			sides{current: usersCurrent, desiredKnown: uninspected, currentKnown: complete},
+			nil,
+		},
+		{
+			"a changed validator",
+			sides{
+				desired: []object{collection("users", `{"validator":{"$jsonSchema":{"required":["email","name"]}},"validationLevel":"moderate"}`), index("users", "email_1", emailDecl)},
+				current: usersCurrent, desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"modify collection users [validationLevel validator]"},
+		},
+		{
+			"constraint validation",
+			sides{
+				desired: []object{collection("users", `{"validator":{"$jsonSchema":{"required":["email"]}},"validationLevel":"constraint"}`), index("users", "email_1", emailDecl)},
+				current: usersCurrent, desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"modify collection users [validationLevel]"},
+		},
+		{
+			"an option collMod cannot change",
+			sides{
+				desired: []object{collection("users", `{"validator":{"$jsonSchema":{"required":["email"]}},"collation":{"locale":"fr"}}`), index("users", "email_1", emailDecl)},
+				current: usersCurrent, desiredKnown: complete, currentKnown: complete,
+			},
+			// The index inherits the collation the collection cannot change
+			// to, so neither is planned.
+			[]string{"undecided collection users", "undecided index users/email_1"},
+		},
+		{
+			"a new index inheriting a collation the collection cannot change to",
+			sides{
+				desired: []object{
+					collection("users", `{"validator":{"$jsonSchema":{"required":["email"]}},"collation":{"locale":"fr"}}`), index("users", "email_1", emailDecl),
+					index("users", "name_1", `{"key":{"name":{"$numberInt":"1"}}}`),
+					index("users", "code_1", `{"key":{"code":{"$numberInt":"1"}},"collation":{"locale":"simple"}}`),
+				},
+				current: usersCurrent, desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"create index users/code_1", "undecided collection users", "undecided index users/email_1", "undecided index users/name_1"},
+		},
+		{
+			"a capped collection's limits",
+			sides{
+				desired:      []object{collection("log", `{"capped":true,"size":{"$numberInt":"131072"},"max":{"$numberInt":"20"}}`)},
+				current:      []object{collection("log", `{"capped":true,"size":{"$numberInt":"65536"},"max":{"$numberInt":"10"}}`)},
+				desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"modify collection log [max size]"},
+		},
+		{
+			"a capped option on a standard collection",
+			sides{
+				desired:      []object{collection("log", `{"size":{"$numberInt":"131072"}}`)},
+				current:      []object{collection("log", `{}`)},
+				desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"undecided collection log"},
+		},
+		{
+			"another collection shape",
+			sides{
+				desired: []object{collection("users", `{"timeseries":{"timeField":"t"}}`)},
+				current: []object{collection("users", `{}`), index("users", "_id_", idIndex)}, desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"undecided collection users"},
+		},
+		{
+			"index changes",
+			sides{
+				desired: []object{
+					collection("users", validator),
+					index("users", "email_1", `{"key":{"email":{"$numberInt":"-1"}},"unique":true}`),
+					index("users", "at_1", `{"key":{"at":{"$numberInt":"1"}},"expireAfterSeconds":{"$numberInt":"120"},"hidden":true}`),
+					index("users", "b_1", `{"key":{"b":{"$numberInt":"1"}},"expireAfterSeconds":{"$numberInt":"0"}}`),
+				},
+				current:      append([]object{index("users", "at_1", ttl60Index), index("users", "b_1", `{"v":{"$numberInt":"2"},"key":{"b":{"$numberInt":"1"}},"name":"b_1"}`)}, usersCurrent...),
+				desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"modify index users/at_1 [expireAfterSeconds hidden]", "replace index users/b_1 [expireAfterSeconds]", "replace index users/email_1 [key]"},
+		},
+		{
+			"view changes",
+			sides{
+				desired: []object{view("active", `{"viewOn":"users","pipeline":[{"$match":{"active":false}}]}`), view("byname", `{"viewOn":"users","pipeline":[],"collation":{"locale":"fr"}}`)},
+				current: []object{view("active", activeView), view("byname", `{"viewOn":"users","pipeline":[]}`)}, desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"modify view active [pipeline]", "undecided view byname"},
+		},
+		{
+			"a name collections and views share",
+			sides{
+				desired: []object{view("users", activeView)},
+				current: []object{collection("users", `{}`)}, desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"drop collection users", "undecided view users"},
+		},
+		{
+			"MongoDB's own collections",
+			sides{
+				desired: []object{collection("system.js", `{}`)},
+				current: []object{collection("system.views", `{}`), index("users", "_id_", idIndex)}, desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"undecided collection system.js"},
+		},
+		{
+			"an excluded object",
+			sides{
+				current: []object{collection("legacy", `{}`)}, desiredKnown: complete, currentKnown: complete,
+				exclusions: []*protocol.ComparisonExclusion{{Kind: model.KindCollection, Name: "legacy"}},
+			},
+			nil,
+		},
+		{
+			"an index on a view",
+			sides{
+				desired: []object{view("active", activeView), index("active", "a_1", `{"key":{"a":{"$numberInt":"1"}}}`)},
+				current: []object{view("active", activeView)}, desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"undecided index active/a_1"},
+		},
+		{
+			"the _id index of a held collection",
+			sides{
+				desired: []object{collection("users", `{}`), index("users", "_id_", `{"key":{"_id":{"$numberInt":"1"}},"collation":{"locale":"fr"}}`)},
+				current: []object{collection("users", `{}`), index("users", "_id_", idIndex)}, desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"undecided index users/_id_"},
+		},
+		{
+			"an index collation left to the locale's defaults",
+			sides{
+				desired: []object{collection("users", `{}`), index("users", "n_1", `{"key":{"n":{"$numberInt":"1"}},"collation":{"locale":"da"}}`)},
+				current: []object{collection("users", `{}`), index("users", "n_1", `{"v":{"$numberInt":"2"},"key":{"n":{"$numberInt":"1"}},"name":"n_1",`+
+					`"collation":{"locale":"da","caseLevel":false,"caseFirst":"upper","strength":{"$numberInt":"3"},"numericOrdering":false,"alternate":"non-ignorable",`+
+					`"maxVariable":"punct","normalization":false,"backwards":false,"version":"57.1"}}`)},
+				desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"undecided index users/n_1"},
+		},
+		{
+			"an index of a time-series collection",
+			sides{
+				desired:      []object{collection("weather", `{"timeseries":{"timeField":"t","metaField":"m"}}`), index("weather", "m_1", `{"key":{"m":{"$numberInt":"1"}}}`)},
+				desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"create collection weather", "undecided index weather/m_1"},
+		},
+		{
+			// Measured on 8.0.40 and 9.0.9: the server names the clustered
+			// index _id_, adds its version, stores expireAfterSeconds as an
+			// int64, and lists the clustered index with clustered: true.
+			"a clustered collection as the server stores it",
+			sides{
+				desired: []object{collection("events", `{"clusteredIndex":{"unique":true,"key":{"_id":{"$numberInt":"1"}}},"expireAfterSeconds":{"$numberInt":"60"}}`)},
+				current: []object{
+					collection("events", `{"clusteredIndex":{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_","unique":true},`+
+						`"expireAfterSeconds":{"$numberLong":"60"}}`),
+					index("events", "_id_", `{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_","unique":true,"clustered":true}`),
+				},
+				desiredKnown: complete, currentKnown: complete,
+			},
+			nil,
+		},
+		{
+			"a clustered index under a name of its own is never dropped",
+			sides{
+				desired: []object{collection("events", `{"clusteredIndex":{"key":{"_id":{"$numberInt":"1"}},"unique":true,"name":"byId"}}`)},
+				current: []object{
+					collection("events", `{"clusteredIndex":{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"byId","unique":true}}`),
+					index("events", "byId", `{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"byId","unique":true,"clustered":true}`),
+				},
+				desiredKnown: complete, currentKnown: complete,
+			},
+			nil,
+		},
+		{
+			"a declared index that the server holds as the clustered index",
+			sides{
+				desired: []object{
+					collection("events", `{"clusteredIndex":{"key":{"_id":{"$numberInt":"1"}},"unique":true,"name":"byId"}}`),
+					index("events", "byId", `{"key":{"_id":{"$numberInt":"1"}},"unique":true}`),
+				},
+				current: []object{
+					collection("events", `{"clusteredIndex":{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"byId","unique":true}}`),
+					index("events", "byId", `{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"byId","unique":true,"clustered":true}`),
+				},
+				desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"undecided index events/byId"},
+		},
+		{
+			// Measured: 8.0.40 adds granularity and the span; 9.0.9 also
+			// adds fixedBucketing: true. The server creates the index on
+			// the meta and time fields itself.
+			"a time-series collection as each line stores it",
+			sides{
+				desired: []object{
+					collection("weather", `{"timeseries":{"timeField":"t","metaField":"m"}}`),
+					collection("hourly", `{"timeseries":{"timeField":"t","granularity":"hours"},"expireAfterSeconds":{"$numberInt":"86400"}}`),
+					collection("custom", `{"timeseries":{"timeField":"t","bucketMaxSpanSeconds":{"$numberLong":"120"},"bucketRoundingSeconds":{"$numberInt":"120"}}}`),
+				},
+				current: []object{
+					collection("weather", `{"timeseries":{"timeField":"t","metaField":"m","granularity":"seconds","bucketMaxSpanSeconds":{"$numberInt":"3600"}}}`),
+					index("weather", "m_1_t_1", `{"v":{"$numberInt":"2"},"key":{"m":{"$numberInt":"1"},"t":{"$numberInt":"1"}},"name":"m_1_t_1"}`),
+					collection("hourly", `{"expireAfterSeconds":{"$numberLong":"86400"},"timeseries":{"timeField":"t","granularity":"hours",`+
+						`"bucketMaxSpanSeconds":{"$numberInt":"2592000"},"fixedBucketing":true}}`),
+					collection("custom", `{"timeseries":{"timeField":"t","bucketRoundingSeconds":{"$numberInt":"120"},"bucketMaxSpanSeconds":{"$numberInt":"120"},`+
+						`"fixedBucketing":true}}`),
+				},
+				desiredKnown: complete, currentKnown: complete,
+			},
+			nil,
+		},
+		{
+			"a time-series collection whose bucketing the server changed",
+			sides{
+				desired:      []object{collection("weather", `{"timeseries":{"timeField":"t"}}`)},
+				current:      []object{collection("weather", `{"timeseries":{"timeField":"t","granularity":"seconds","bucketMaxSpanSeconds":{"$numberInt":"3600"},"fixedBucketing":false}}`)},
+				desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"undecided collection weather"},
+		},
+		{
+			"capped sizes in another integer type",
+			sides{
+				desired:      []object{collection("log", `{"capped":true,"size":{"$numberLong":"70000"},"max":{"$numberDouble":"5.0"}}`)},
+				current:      []object{collection("log", `{"capped":true,"size":{"$numberInt":"70000"},"max":{"$numberInt":"5"}}`)},
+				desiredKnown: complete, currentKnown: complete,
+			},
+			nil,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := testcheck.New(t)
+
+			result, err := run(c, test.sides)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.GetComplete(), qt.IsTrue)
+			c.Assert(summary(c, result), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// A change value is a complete envelope: the change kind, the owner, the
+// change model's digest and format, a projection, and what the change does.
+func TestCompare_ChangeValue(t *testing.T) {
+	c := testcheck.New(t)
+
+	result, err := run(c, sides{current: []object{collection("logs", `{}`)}, desiredKnown: complete, currentKnown: complete})
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.GetChanges(), qt.HasLen, 1)
+	value := result.GetChanges()[0].GetValue()
+	changeModel := model.Model(model.ChangeCollection, protocol.ValueInput_CHANGE)
+	c.Assert(value.GetValue().GetKind(), qt.Equals, model.ChangeCollection)
+	c.Assert(value.GetValue().GetProviderId(), qt.Equals, "example.org/mongodb")
+	c.Assert(value.GetValue().GetEncoding(), qt.Equals, codec.PayloadEncoding)
+	c.Assert(value.GetValue().GetDefinitionSha256(), qt.Equals, changeModel.GetDefinitionSha256())
+	c.Assert(value.GetCanonicalFormat(), qt.Equals, changeModel.GetCanonicalFormat())
+	c.Assert(string(value.GetCanonicalProjection()), qt.Equals, `{"action":"drop","before":{"options":{},"observed":{"type":"collection","readOnly":false}}}`)
+	c.Assert(value.GetChangeSemantics().GetImpact(), qt.Equals, protocol.ChangeSemantics_DESTRUCTIVE)
+	c.Assert(value.GetChangeSemantics().GetRemovesState(), qt.IsTrue)
+}
+
+func TestCompare_FailurePath(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		mutate func(*protocol.CompareModelsRequest)
+	}{
+		{"a record of another kind", func(r *protocol.CompareModelsRequest) { r.Desired.Records[0].Kind = model.KindView }},
+		{"a value of another kind", func(r *protocol.CompareModelsRequest) { r.Desired.Records[0].Value.Value.Kind = model.KindIndex }},
+		{"a payload that is not BSON", func(r *protocol.CompareModelsRequest) { r.Desired.Records[0].Value.Value.Payload = []byte("x") }},
+		{"a desired value with an observation", func(r *protocol.CompareModelsRequest) {
+			r.Desired.Records[0].Value.Value.Payload = r.Current.Records[0].Value.Value.Payload
+		}},
+		{"a subject with a parent", func(r *protocol.CompareModelsRequest) {
+			r.Desired.Records[0].Subject.Parent = &protocol.ComparisonPart{Source: "p", Normalized: "p"}
+		}},
+		{"a subject with a schema", func(r *protocol.CompareModelsRequest) {
+			r.Desired.Records[0].Subject.Schema = &protocol.ComparisonPart{Source: "s", Normalized: "s"}
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := testcheck.New(t)
+			objects := []object{collection("users", `{}`)}
+			request := &protocol.CompareModelsRequest{
+				Engine: model.Engine, ComparisonId: "objects", Kinds: model.ObjectKinds,
+				Desired: &protocol.ComparisonState{Representation: protocol.ValueInput_DESIRED, Records: records(c, objects, false)},
+				Current: &protocol.ComparisonState{Representation: protocol.ValueInput_OBSERVED, Records: records(c, objects, true)},
+			}
+			test.mutate(request)
+
+			result, err := compare.Comparer{ProviderID: "example.org/mongodb"}.Compare(request)
+
+			c.Assert(err, qt.ErrorIs, compare.ErrRecord)
+			c.Assert(result, qt.IsNil)
+		})
+	}
+}
