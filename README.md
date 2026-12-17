@@ -72,6 +72,12 @@ With `PTAH_CONFORMANCE_ADDRESS` set to the address of a database the suite
 may change, it also opens sessions there, contends for a lock, runs
 transactions and executes units.
 
+The integration tests give the suite the same calls and changes, from
+`internal/conformancefixture`. After changing them, rewrite the file with
+`go run ./cmd/conformance-fixtures`; a unit test fails while the two differ.
+The command keeps the model identities the file records and adds the
+provider's own.
+
 ## Build and test
 
 The module pins the published SDK, `ptah.run/provider-sdk`, at v0.52.0, which

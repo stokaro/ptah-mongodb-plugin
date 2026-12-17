@@ -162,7 +162,7 @@
                     "kind": "ptah.run/mongodb/index",
                     "name": "_id_"
                   },
-                  "payload": "eAAAAAJvcAAKAAAAZHJvcEluZGV4AAJjb2xsZWN0aW9uAAYAAAB1c2VycwACaW5kZXgABQAAAF9pZF8AA2V4cGVjdAAzAAAABXV1aWQAEAAAAAQAAAAAAAAAAAAAAAAAAAAAA2tleQAOAAAAEF9pZAABAAAAAAAA",
+                  "payload": "eAAAAAJvcAAKAAAAZHJvcEluZGV4AAJjb2xsZWN0aW9uAAYAAAB1c2VycwACaW5kZXgABQAAAF9pZF8AA2V4cGVjdAAzAAAAA2luZGV4ACcAAAADa2V5AA4AAAAQX2lkAAEAAAAAAm5hbWUABQAAAF9pZF8AAAAA",
                   "definitionSha256": "df63ad39c378e560c1b0abbdd52092f3a3ccce30a8d898cd0cf6275ac30fbfa6"
                 },
                 "normalizedOwner": {
@@ -174,7 +174,7 @@
                   "name": "_id_"
                 },
                 "canonicalFormat": "ptah.run/mongodb/index/operation-v1",
-                "canonicalProjection": "eyJvcCI6ImRyb3BJbmRleCIsImNvbGxlY3Rpb24iOiJ1c2VycyIsImluZGV4IjoieF8xIiwiZXhwZWN0Ijp7InV1aWQiOnsiJGJpbmFyeSI6eyJiYXNlNjQiOiJBQUFBQUFBQUFBQUFBQUFBQUFBQUFBPT0iLCJzdWJUeXBlIjoiMDQifX0sImtleSI6eyJfaWQiOnsiJG51bWJlckludCI6IjEifX19fQ==",
+                "canonicalProjection": "eyJvcCI6ImRyb3BJbmRleCIsImNvbGxlY3Rpb24iOiJ1c2VycyIsImluZGV4IjoieF8xIiwiZXhwZWN0Ijp7ImluZGV4Ijp7ImtleSI6eyJfaWQiOnsiJG51bWJlckludCI6IjEifX0sIm5hbWUiOiJfaWRfIn19fQ==",
                 "operationSemantics": {
                   "impact": "BEHAVIORAL",
                   "reason": "queries lose the index, and its uniqueness or expiry stops",
@@ -188,6 +188,618 @@
         ]
       },
       "refused": true
+    },
+    {
+      "name": "decode",
+      "method": "DecodeSource",
+      "request": {
+        "engine": "mongodb",
+        "targetFeatures": [
+          "source.decode",
+          "source.encode",
+          "source.hcl",
+          "source.hcl-numbers"
+        ],
+        "documents": [
+          {
+            "id": "schema",
+            "format": "HCL",
+            "file": "schema.hcl",
+            "byteLength": "65536",
+            "fragments": [
+              {
+                "hclBlock": {
+                  "site": "TOP_LEVEL",
+                  "type": "mongodb_collection",
+                  "naming": "JOINED_NAME",
+                  "attributes": [
+                    {
+                      "name": "validator",
+                      "kind": "STRING"
+                    },
+                    {
+                      "name": "validation_level",
+                      "kind": "STRING"
+                    },
+                    {
+                      "name": "validation_action",
+                      "kind": "STRING"
+                    },
+                    {
+                      "name": "capped",
+                      "kind": "BOOL"
+                    },
+                    {
+                      "name": "size",
+                      "kind": "NUMBER"
+                    },
+                    {
+                      "name": "max",
+                      "kind": "NUMBER"
+                    },
+                    {
+                      "name": "expire_after_seconds",
+                      "kind": "NUMBER"
+                    },
+                    {
+                      "name": "change_stream_pre_and_post_images",
+                      "kind": "BOOL"
+                    },
+                    {
+                      "name": "storage_engine",
+                      "kind": "STRING"
+                    },
+                    {
+                      "name": "index_option_defaults",
+                      "kind": "STRING"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "type": "collation",
+                      "unlabeled": true,
+                      "attributes": [
+                        {
+                          "name": "locale",
+                          "kind": "STRING"
+                        },
+                        {
+                          "name": "case_level",
+                          "kind": "BOOL"
+                        },
+                        {
+                          "name": "case_first",
+                          "kind": "STRING"
+                        },
+                        {
+                          "name": "strength",
+                          "kind": "NUMBER"
+                        },
+                        {
+                          "name": "numeric_ordering",
+                          "kind": "BOOL"
+                        },
+                        {
+                          "name": "alternate",
+                          "kind": "STRING"
+                        },
+                        {
+                          "name": "max_variable",
+                          "kind": "STRING"
+                        },
+                        {
+                          "name": "normalization",
+                          "kind": "BOOL"
+                        },
+                        {
+                          "name": "backwards",
+                          "kind": "BOOL"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "clustered_index",
+                      "unlabeled": true,
+                      "attributes": [
+                        {
+                          "name": "name",
+                          "kind": "STRING"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "timeseries",
+                      "unlabeled": true,
+                      "attributes": [
+                        {
+                          "name": "time_field",
+                          "kind": "STRING"
+                        },
+                        {
+                          "name": "meta_field",
+                          "kind": "STRING"
+                        },
+                        {
+                          "name": "granularity",
+                          "kind": "STRING"
+                        },
+                        {
+                          "name": "bucket_max_span_seconds",
+                          "kind": "NUMBER"
+                        },
+                        {
+                          "name": "bucket_rounding_seconds",
+                          "kind": "NUMBER"
+                        }
+                      ]
+                    }
+                  ],
+                  "selector": "mongodb_collection",
+                  "models": [
+                    "ptah.run/mongodb/collection"
+                  ]
+                },
+                "id": "users",
+                "selector": "mongodb_collection",
+                "span": {
+                  "start": {
+                    "line": 1,
+                    "column": 1
+                  },
+                  "end": {
+                    "byteOffset": "1",
+                    "line": 1,
+                    "column": 2
+                  }
+                },
+                "block": {
+                  "type": "mongodb_collection",
+                  "labels": [
+                    {
+                      "value": "users",
+                      "span": {
+                        "start": {
+                          "byteOffset": "19",
+                          "line": 1,
+                          "column": 20
+                        },
+                        "end": {
+                          "byteOffset": "20",
+                          "line": 1,
+                          "column": 21
+                        }
+                      }
+                    }
+                  ],
+                  "attributes": {
+                    "entries": [
+                      {
+                        "key": "validator",
+                        "keySpan": {
+                          "start": {
+                            "byteOffset": "122",
+                            "line": 2,
+                            "column": 3
+                          },
+                          "end": {
+                            "byteOffset": "123",
+                            "line": 2,
+                            "column": 4
+                          }
+                        },
+                        "value": {
+                          "span": {
+                            "start": {
+                              "byteOffset": "149",
+                              "line": 2,
+                              "column": 30
+                            },
+                            "end": {
+                              "byteOffset": "150",
+                              "line": 2,
+                              "column": 31
+                            }
+                          },
+                          "text": "{\"$jsonSchema\": {\"required\": [\"email\"]}}"
+                        }
+                      }
+                    ]
+                  },
+                  "span": {
+                    "start": {
+                      "line": 1,
+                      "column": 1
+                    },
+                    "end": {
+                      "byteOffset": "1",
+                      "line": 1,
+                      "column": 2
+                    }
+                  }
+                }
+              }
+            ],
+            "models": [
+              {
+                "kind": "ptah.run/mongodb/collection",
+                "representation": "DESIRED",
+                "schemaVersion": 1,
+                "encoding": "bson",
+                "definitionSha256": "a268aceaca5b9d2edc37fb37c7982c18a56475484aff8d4d94d78d2c0abcc389",
+                "canonicalFormat": "ptah.run/mongodb/collection/projection-v1",
+                "sourceFormats": [
+                  "HCL"
+                ],
+                "definitionJson": "eyJlbmNvZGluZyI6Im9uZSBCU09OIGRvY3VtZW50OyBkb2N1bWVudHMgYSBwZXJzb24gcmVhZHMgb3Igd3JpdGVzIGFyZSBjYW5vbmljYWwgRXh0ZW5kZWQgSlNPTiB2MiIsImtpbmQiOiJwdGFoLnJ1bi9tb25nb2RiL2NvbGxlY3Rpb24iLCJwYXlsb2FkIjp7Im9ic2VydmVkIjoib2JzZXJ2ZWQgdmFsdWVzIG9ubHk6IHRoZSBsaXN0Q29sbGVjdGlvbnMgdHlwZSwgdGhlIGNvbGxlY3Rpb24gVVVJRCBhcyBvYnNlcnZlZCBpZGVudGl0eSwgYW5kIHRoZSByZWFkT25seSBmbGFnIiwib3B0aW9ucyI6InRoZSBvcHRpb25zIGRvY3VtZW50IGFzIGNyZWF0ZUNvbGxlY3Rpb24gdGFrZXMgaXQgYW5kIGxpc3RDb2xsZWN0aW9ucyByZXBvcnRzIGl0OiB2YWxpZGF0b3IsIHZhbGlkYXRpb25MZXZlbCwgdmFsaWRhdGlvbkFjdGlvbiwgY29sbGF0aW9uLCBjaGFuZ2VTdHJlYW1QcmVBbmRQb3N0SW1hZ2VzLCBjYXBwZWQsIHNpemUsIG1heCwgY2x1c3RlcmVkSW5kZXgsIHRpbWVzZXJpZXMsIGV4cGlyZUFmdGVyU2Vjb25kcywgc3RvcmFnZUVuZ2luZSBhbmQgaW5kZXhPcHRpb25EZWZhdWx0cyJ9LCJwcm9qZWN0aW9uIjoicHRhaC5ydW4vbW9uZ29kYi9jb2xsZWN0aW9uL3Byb2plY3Rpb24tdjEiLCJyZWZlcmVuY2UiOiJlbmdpbmUgbW9uZ29kYiwgZGF0YWJhc2UsIGFuZCB0aGUgY29sbGVjdGlvbiBuYW1lOyBubyBwYXRoIiwicmVwcmVzZW50YXRpb24iOiJERVNJUkVEIiwic2NoZW1hVmVyc2lvbiI6MX0=",
+                "displayName": "MongoDB collection"
+              },
+              {
+                "kind": "ptah.run/mongodb/view",
+                "representation": "DESIRED",
+                "schemaVersion": 1,
+                "encoding": "bson",
+                "definitionSha256": "afada9744a48ad0231c92503ab365eddc6a03c3e7dac80739fedeb9d3abd3fe7",
+                "canonicalFormat": "ptah.run/mongodb/view/projection-v1",
+                "sourceFormats": [
+                  "HCL"
+                ],
+                "definitionJson": "eyJlbmNvZGluZyI6Im9uZSBCU09OIGRvY3VtZW50OyBkb2N1bWVudHMgYSBwZXJzb24gcmVhZHMgb3Igd3JpdGVzIGFyZSBjYW5vbmljYWwgRXh0ZW5kZWQgSlNPTiB2MiIsImtpbmQiOiJwdGFoLnJ1bi9tb25nb2RiL3ZpZXciLCJwYXlsb2FkIjp7Im9wdGlvbnMiOiJ2aWV3T24sIHRoZSBwaXBlbGluZSwgYW5kIGFuIG9wdGlvbmFsIGNvbGxhdGlvbiwgYXMgY3JlYXRlVmlldyB0YWtlcyB0aGVtIn0sInByb2plY3Rpb24iOiJwdGFoLnJ1bi9tb25nb2RiL3ZpZXcvcHJvamVjdGlvbi12MSIsInJlZmVyZW5jZSI6ImVuZ2luZSBtb25nb2RiLCBkYXRhYmFzZSwgYW5kIHRoZSB2aWV3IG5hbWU7IG5vIHBhdGgiLCJyZXByZXNlbnRhdGlvbiI6IkRFU0lSRUQiLCJzY2hlbWFWZXJzaW9uIjoxfQ==",
+                "displayName": "MongoDB view"
+              },
+              {
+                "kind": "ptah.run/mongodb/index",
+                "representation": "DESIRED",
+                "schemaVersion": 1,
+                "encoding": "bson",
+                "definitionSha256": "e017d63c3e4627b8b63a2de084f9d60bb50d583c6a3507a11ae588c8055bb30f",
+                "canonicalFormat": "ptah.run/mongodb/index/projection-v1",
+                "sourceFormats": [
+                  "HCL"
+                ],
+                "definitionJson": "eyJlbmNvZGluZyI6Im9uZSBCU09OIGRvY3VtZW50OyBkb2N1bWVudHMgYSBwZXJzb24gcmVhZHMgb3Igd3JpdGVzIGFyZSBjYW5vbmljYWwgRXh0ZW5kZWQgSlNPTiB2MiIsImtpbmQiOiJwdGFoLnJ1bi9tb25nb2RiL2luZGV4IiwicGF5bG9hZCI6eyJzcGVjIjoidGhlIGluZGV4IHNwZWNpZmljYXRpb24gYXMgY3JlYXRlSW5kZXhlcyB0YWtlcyBpdCBhbmQgbGlzdEluZGV4ZXMgcmVwb3J0cyBpdDsgYSBkZWNsYXJhdGlvbiBsZWF2ZXMgb3V0IHYsIGFuZCBpdHMgbmFtZSwgd2hlbiBwcmVzZW50LCBlcXVhbHMgdGhlIHJlZmVyZW5jZSdzIn0sInByb2plY3Rpb24iOiJwdGFoLnJ1bi9tb25nb2RiL2luZGV4L3Byb2plY3Rpb24tdjEiLCJyZWZlcmVuY2UiOiJlbmdpbmUgbW9uZ29kYiwgZGF0YWJhc2UsIHRoZSBjb2xsZWN0aW9uIGFzIHRoZSBvbmx5IHBhdGggY29tcG9uZW50LCBhbmQgdGhlIGluZGV4IG5hbWUiLCJyZXByZXNlbnRhdGlvbiI6IkRFU0lSRUQiLCJzY2hlbWFWZXJzaW9uIjoxfQ==",
+                "displayName": "MongoDB index"
+              }
+            ]
+          }
+        ]
+      }
+    },
+    {
+      "name": "decode-refused",
+      "method": "DecodeSource",
+      "request": {
+        "engine": "mongodb",
+        "targetFeatures": [
+          "source.decode",
+          "source.encode",
+          "source.hcl",
+          "source.hcl-numbers"
+        ],
+        "documents": [
+          {
+            "id": "schema",
+            "format": "HCL",
+            "file": "schema.hcl",
+            "byteLength": "65536",
+            "fragments": [
+              {
+                "hclBlock": {
+                  "site": "TOP_LEVEL",
+                  "type": "mongodb_collection",
+                  "naming": "JOINED_NAME",
+                  "attributes": [
+                    {
+                      "name": "validator",
+                      "kind": "STRING"
+                    },
+                    {
+                      "name": "validation_level",
+                      "kind": "STRING"
+                    },
+                    {
+                      "name": "validation_action",
+                      "kind": "STRING"
+                    },
+                    {
+                      "name": "capped",
+                      "kind": "BOOL"
+                    },
+                    {
+                      "name": "size",
+                      "kind": "NUMBER"
+                    },
+                    {
+                      "name": "max",
+                      "kind": "NUMBER"
+                    },
+                    {
+                      "name": "expire_after_seconds",
+                      "kind": "NUMBER"
+                    },
+                    {
+                      "name": "change_stream_pre_and_post_images",
+                      "kind": "BOOL"
+                    },
+                    {
+                      "name": "storage_engine",
+                      "kind": "STRING"
+                    },
+                    {
+                      "name": "index_option_defaults",
+                      "kind": "STRING"
+                    }
+                  ],
+                  "children": [
+                    {
+                      "type": "collation",
+                      "unlabeled": true,
+                      "attributes": [
+                        {
+                          "name": "locale",
+                          "kind": "STRING"
+                        },
+                        {
+                          "name": "case_level",
+                          "kind": "BOOL"
+                        },
+                        {
+                          "name": "case_first",
+                          "kind": "STRING"
+                        },
+                        {
+                          "name": "strength",
+                          "kind": "NUMBER"
+                        },
+                        {
+                          "name": "numeric_ordering",
+                          "kind": "BOOL"
+                        },
+                        {
+                          "name": "alternate",
+                          "kind": "STRING"
+                        },
+                        {
+                          "name": "max_variable",
+                          "kind": "STRING"
+                        },
+                        {
+                          "name": "normalization",
+                          "kind": "BOOL"
+                        },
+                        {
+                          "name": "backwards",
+                          "kind": "BOOL"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "clustered_index",
+                      "unlabeled": true,
+                      "attributes": [
+                        {
+                          "name": "name",
+                          "kind": "STRING"
+                        }
+                      ]
+                    },
+                    {
+                      "type": "timeseries",
+                      "unlabeled": true,
+                      "attributes": [
+                        {
+                          "name": "time_field",
+                          "kind": "STRING"
+                        },
+                        {
+                          "name": "meta_field",
+                          "kind": "STRING"
+                        },
+                        {
+                          "name": "granularity",
+                          "kind": "STRING"
+                        },
+                        {
+                          "name": "bucket_max_span_seconds",
+                          "kind": "NUMBER"
+                        },
+                        {
+                          "name": "bucket_rounding_seconds",
+                          "kind": "NUMBER"
+                        }
+                      ]
+                    }
+                  ],
+                  "selector": "mongodb_collection",
+                  "models": [
+                    "ptah.run/mongodb/collection"
+                  ]
+                },
+                "id": "users",
+                "selector": "mongodb_collection",
+                "span": {
+                  "start": {
+                    "line": 1,
+                    "column": 1
+                  },
+                  "end": {
+                    "byteOffset": "1",
+                    "line": 1,
+                    "column": 2
+                  }
+                },
+                "block": {
+                  "type": "mongodb_collection",
+                  "labels": [
+                    {
+                      "value": "users",
+                      "span": {
+                        "start": {
+                          "byteOffset": "19",
+                          "line": 1,
+                          "column": 20
+                        },
+                        "end": {
+                          "byteOffset": "20",
+                          "line": 1,
+                          "column": 21
+                        }
+                      }
+                    }
+                  ],
+                  "attributes": {
+                    "entries": [
+                      {
+                        "key": "validator",
+                        "keySpan": {
+                          "start": {
+                            "byteOffset": "122",
+                            "line": 2,
+                            "column": 3
+                          },
+                          "end": {
+                            "byteOffset": "123",
+                            "line": 2,
+                            "column": 4
+                          }
+                        },
+                        "value": {
+                          "span": {
+                            "start": {
+                              "byteOffset": "149",
+                              "line": 2,
+                              "column": 30
+                            },
+                            "end": {
+                              "byteOffset": "150",
+                              "line": 2,
+                              "column": 31
+                            }
+                          },
+                          "text": "{\"a\": 1, \"a\": 2}"
+                        }
+                      }
+                    ]
+                  },
+                  "span": {
+                    "start": {
+                      "line": 1,
+                      "column": 1
+                    },
+                    "end": {
+                      "byteOffset": "1",
+                      "line": 1,
+                      "column": 2
+                    }
+                  }
+                }
+              }
+            ],
+            "models": [
+              {
+                "kind": "ptah.run/mongodb/collection",
+                "representation": "DESIRED",
+                "schemaVersion": 1,
+                "encoding": "bson",
+                "definitionSha256": "a268aceaca5b9d2edc37fb37c7982c18a56475484aff8d4d94d78d2c0abcc389",
+                "canonicalFormat": "ptah.run/mongodb/collection/projection-v1",
+                "sourceFormats": [
+                  "HCL"
+                ],
+                "definitionJson": "eyJlbmNvZGluZyI6Im9uZSBCU09OIGRvY3VtZW50OyBkb2N1bWVudHMgYSBwZXJzb24gcmVhZHMgb3Igd3JpdGVzIGFyZSBjYW5vbmljYWwgRXh0ZW5kZWQgSlNPTiB2MiIsImtpbmQiOiJwdGFoLnJ1bi9tb25nb2RiL2NvbGxlY3Rpb24iLCJwYXlsb2FkIjp7Im9ic2VydmVkIjoib2JzZXJ2ZWQgdmFsdWVzIG9ubHk6IHRoZSBsaXN0Q29sbGVjdGlvbnMgdHlwZSwgdGhlIGNvbGxlY3Rpb24gVVVJRCBhcyBvYnNlcnZlZCBpZGVudGl0eSwgYW5kIHRoZSByZWFkT25seSBmbGFnIiwib3B0aW9ucyI6InRoZSBvcHRpb25zIGRvY3VtZW50IGFzIGNyZWF0ZUNvbGxlY3Rpb24gdGFrZXMgaXQgYW5kIGxpc3RDb2xsZWN0aW9ucyByZXBvcnRzIGl0OiB2YWxpZGF0b3IsIHZhbGlkYXRpb25MZXZlbCwgdmFsaWRhdGlvbkFjdGlvbiwgY29sbGF0aW9uLCBjaGFuZ2VTdHJlYW1QcmVBbmRQb3N0SW1hZ2VzLCBjYXBwZWQsIHNpemUsIG1heCwgY2x1c3RlcmVkSW5kZXgsIHRpbWVzZXJpZXMsIGV4cGlyZUFmdGVyU2Vjb25kcywgc3RvcmFnZUVuZ2luZSBhbmQgaW5kZXhPcHRpb25EZWZhdWx0cyJ9LCJwcm9qZWN0aW9uIjoicHRhaC5ydW4vbW9uZ29kYi9jb2xsZWN0aW9uL3Byb2plY3Rpb24tdjEiLCJyZWZlcmVuY2UiOiJlbmdpbmUgbW9uZ29kYiwgZGF0YWJhc2UsIGFuZCB0aGUgY29sbGVjdGlvbiBuYW1lOyBubyBwYXRoIiwicmVwcmVzZW50YXRpb24iOiJERVNJUkVEIiwic2NoZW1hVmVyc2lvbiI6MX0=",
+                "displayName": "MongoDB collection"
+              },
+              {
+                "kind": "ptah.run/mongodb/view",
+                "representation": "DESIRED",
+                "schemaVersion": 1,
+                "encoding": "bson",
+                "definitionSha256": "afada9744a48ad0231c92503ab365eddc6a03c3e7dac80739fedeb9d3abd3fe7",
+                "canonicalFormat": "ptah.run/mongodb/view/projection-v1",
+                "sourceFormats": [
+                  "HCL"
+                ],
+                "definitionJson": "eyJlbmNvZGluZyI6Im9uZSBCU09OIGRvY3VtZW50OyBkb2N1bWVudHMgYSBwZXJzb24gcmVhZHMgb3Igd3JpdGVzIGFyZSBjYW5vbmljYWwgRXh0ZW5kZWQgSlNPTiB2MiIsImtpbmQiOiJwdGFoLnJ1bi9tb25nb2RiL3ZpZXciLCJwYXlsb2FkIjp7Im9wdGlvbnMiOiJ2aWV3T24sIHRoZSBwaXBlbGluZSwgYW5kIGFuIG9wdGlvbmFsIGNvbGxhdGlvbiwgYXMgY3JlYXRlVmlldyB0YWtlcyB0aGVtIn0sInByb2plY3Rpb24iOiJwdGFoLnJ1bi9tb25nb2RiL3ZpZXcvcHJvamVjdGlvbi12MSIsInJlZmVyZW5jZSI6ImVuZ2luZSBtb25nb2RiLCBkYXRhYmFzZSwgYW5kIHRoZSB2aWV3IG5hbWU7IG5vIHBhdGgiLCJyZXByZXNlbnRhdGlvbiI6IkRFU0lSRUQiLCJzY2hlbWFWZXJzaW9uIjoxfQ==",
+                "displayName": "MongoDB view"
+              },
+              {
+                "kind": "ptah.run/mongodb/index",
+                "representation": "DESIRED",
+                "schemaVersion": 1,
+                "encoding": "bson",
+                "definitionSha256": "e017d63c3e4627b8b63a2de084f9d60bb50d583c6a3507a11ae588c8055bb30f",
+                "canonicalFormat": "ptah.run/mongodb/index/projection-v1",
+                "sourceFormats": [
+                  "HCL"
+                ],
+                "definitionJson": "eyJlbmNvZGluZyI6Im9uZSBCU09OIGRvY3VtZW50OyBkb2N1bWVudHMgYSBwZXJzb24gcmVhZHMgb3Igd3JpdGVzIGFyZSBjYW5vbmljYWwgRXh0ZW5kZWQgSlNPTiB2MiIsImtpbmQiOiJwdGFoLnJ1bi9tb25nb2RiL2luZGV4IiwicGF5bG9hZCI6eyJzcGVjIjoidGhlIGluZGV4IHNwZWNpZmljYXRpb24gYXMgY3JlYXRlSW5kZXhlcyB0YWtlcyBpdCBhbmQgbGlzdEluZGV4ZXMgcmVwb3J0cyBpdDsgYSBkZWNsYXJhdGlvbiBsZWF2ZXMgb3V0IHYsIGFuZCBpdHMgbmFtZSwgd2hlbiBwcmVzZW50LCBlcXVhbHMgdGhlIHJlZmVyZW5jZSdzIn0sInByb2plY3Rpb24iOiJwdGFoLnJ1bi9tb25nb2RiL2luZGV4L3Byb2plY3Rpb24tdjEiLCJyZWZlcmVuY2UiOiJlbmdpbmUgbW9uZ29kYiwgZGF0YWJhc2UsIHRoZSBjb2xsZWN0aW9uIGFzIHRoZSBvbmx5IHBhdGggY29tcG9uZW50LCBhbmQgdGhlIGluZGV4IG5hbWUiLCJyZXByZXNlbnRhdGlvbiI6IkRFU0lSRUQiLCJzY2hlbWFWZXJzaW9uIjoxfQ==",
+                "displayName": "MongoDB index"
+              }
+            ]
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "reverse",
+      "method": "ReverseChanges",
+      "request": {
+        "engine": "mongodb",
+        "reversalId": "objects",
+        "targetFeatures": [
+          "models.reverse"
+        ],
+        "identifiers": {
+          "rules": {
+            "tableNames": "EXACT",
+            "columnNames": "EXACT",
+            "indexNames": "EXACT",
+            "indexNamespace": "TABLE"
+          }
+        },
+        "changes": [
+          {
+            "subject": {
+              "kind": "ptah.run/mongodb/collection",
+              "name": {
+                "source": "users",
+                "normalized": "users"
+              }
+            },
+            "value": {
+              "id": "users",
+              "value": {
+                "providerId": "github.com/stokaro/ptah-mongodb-plugin",
+                "kind": "ptah.run/mongodb/collection-change",
+                "schemaVersion": 1,
+                "encoding": "bson",
+                "owner": {
+                  "engine": "mongodb",
+                  "kind": "ptah.run/mongodb/collection",
+                  "name": "users"
+                },
+                "payload": "jgAAAAJhY3Rpb24ABwAAAGNyZWF0ZQADYWZ0ZXIAbwAAAANvcHRpb25zAGEAAAADdmFsaWRhdG9yADMAAAADJGpzb25TY2hlbWEAIQAAAARyZXF1aXJlZAASAAAAAjAABgAAAGVtYWlsAAAAAAJ2YWxpZGF0aW9uTGV2ZWwACQAAAG1vZGVyYXRlAAAAAA==",
+                "definitionSha256": "db1ef24c6a6e26e47c53df61ee28902d30efca63391a7fefed5ef35effedd6de"
+              },
+              "normalizedOwner": {
+                "engine": "mongodb",
+                "kind": "ptah.run/mongodb/collection",
+                "name": "users"
+              },
+              "canonicalFormat": "ptah.run/mongodb/collection-change/projection-v1",
+              "canonicalProjection": "eyJhY3Rpb24iOiJjcmVhdGUiLCJhZnRlciI6eyJvcHRpb25zIjp7InZhbGlkYXRvciI6eyIkanNvblNjaGVtYSI6eyJyZXF1aXJlZCI6WyJlbWFpbCJdfX0sInZhbGlkYXRpb25MZXZlbCI6Im1vZGVyYXRlIn19fQ==",
+              "changeSemantics": {
+                "replacesOwner": false,
+                "removesState": false,
+                "impact": "ADDITIVE",
+                "reason": "creates the collection",
+                "access": "UNCHANGED",
+                "accessReason": "a MongoDB collection grants and revokes no privilege"
+              }
+            }
+          }
+        ]
+      }
     },
     {
       "name": "encode-up",
@@ -229,7 +841,7 @@
                 "kind": "ptah.run/mongodb/index",
                 "name": "email_1"
               },
-              "payload": "kgAAAAJvcAAMAAAAY3JlYXRlSW5kZXgAAmNvbGxlY3Rpb24ABgAAAHVzZXJzAAJpbmRleAAIAAAAZW1haWxfMQADYm9keQA1AAAAA2tleQAQAAAAEGVtYWlsAAEAAAAAAm5hbWUACAAAAGVtYWlsXzEACHVuaXF1ZQABAANleHBlY3QADQAAAAhmcmVzaAABAAA=",
+              "payload": "fQAAAAJvcAAMAAAAY3JlYXRlSW5kZXgAAmNvbGxlY3Rpb24ABgAAAHVzZXJzAAJpbmRleAAIAAAAZW1haWxfMQADYm9keQA1AAAAA2tleQAQAAAAEGVtYWlsAAEAAAAAAm5hbWUACAAAAGVtYWlsXzEACHVuaXF1ZQABAAA=",
               "definitionSha256": "df63ad39c378e560c1b0abbdd52092f3a3ccce30a8d898cd0cf6275ac30fbfa6"
             }
           },
@@ -324,141 +936,6 @@
       }
     }
   ],
-  "live": {
-    "changes": [
-      {
-        "name": "view",
-        "apply": {
-          "render": {
-            "engine": "mongodb",
-            "changes": [
-              {
-                "id": "0.0 createView",
-                "object": {
-                  "engine": "mongodb",
-                  "kind": "ptah.run/mongodb/view",
-                  "name": "conformance_view"
-                },
-                "native": {
-                  "value": {
-                    "id": "0.0 createView",
-                    "value": {
-                      "providerId": "github.com/stokaro/ptah-mongodb-plugin",
-                      "kind": "ptah.run/mongodb/view",
-                      "schemaVersion": 1,
-                      "encoding": "bson",
-                      "owner": {
-                        "engine": "mongodb",
-                        "kind": "ptah.run/mongodb/view",
-                        "name": "conformance_view"
-                      },
-                      "payload": "jgAAAAJvcAALAAAAY3JlYXRlVmlldwACY29sbGVjdGlvbgARAAAAY29uZm9ybWFuY2VfdmlldwADYm9keQBPAAAAAnZpZXdPbgARAAAAY29uZm9ybWFuY2VfYmFzZQAEcGlwZWxpbmUAIwAAAAMwABsAAAADJG1hdGNoAA4AAAAIYWN0aXZlAAEAAAAAAA==",
-                      "definitionSha256": "7d123bcd0fad16b6d4f85b4fd79bad6dd6a407a8c75fc376280354183ed6e620"
-                    },
-                    "normalizedOwner": {
-                      "engine": "mongodb",
-                      "kind": "ptah.run/mongodb/view",
-                      "name": "conformance_view"
-                    },
-                    "canonicalFormat": "ptah.run/mongodb/view/operation-v1",
-                    "canonicalProjection": "eyJvcCI6ImNyZWF0ZVZpZXciLCJjb2xsZWN0aW9uIjoiY29uZm9ybWFuY2VfdmlldyIsImJvZHkiOnsidmlld09uIjoiY29uZm9ybWFuY2VfYmFzZSIsInBpcGVsaW5lIjpbeyIkbWF0Y2giOnsiYWN0aXZlIjp0cnVlfX1dfX0=",
-                    "operationSemantics": {
-                      "impact": "ADDITIVE",
-                      "reason": "creates a namespace that does not exist",
-                      "access": "UNCHANGED",
-                      "accessReason": "MongoDB collection, index and view metadata grants no privileges"
-                    }
-                  },
-                  "role": "STATEMENT"
-                }
-              }
-            ]
-          }
-        },
-        "revert": {
-          "render": {
-            "engine": "mongodb",
-            "changes": [
-              {
-                "id": "0.0 dropView",
-                "object": {
-                  "engine": "mongodb",
-                  "kind": "ptah.run/mongodb/view",
-                  "name": "conformance_view"
-                },
-                "native": {
-                  "value": {
-                    "id": "0.0 dropView",
-                    "value": {
-                      "providerId": "github.com/stokaro/ptah-mongodb-plugin",
-                      "kind": "ptah.run/mongodb/view",
-                      "schemaVersion": 1,
-                      "encoding": "bson",
-                      "owner": {
-                        "engine": "mongodb",
-                        "kind": "ptah.run/mongodb/view",
-                        "name": "conformance_view"
-                      },
-                      "payload": "mQAAAAJvcAAJAAAAZHJvcFZpZXcAAmNvbGxlY3Rpb24AEQAAAGNvbmZvcm1hbmNlX3ZpZXcAA2V4cGVjdABaAAAAA3ZpZXcATwAAAAJ2aWV3T24AEQAAAGNvbmZvcm1hbmNlX2Jhc2UABHBpcGVsaW5lACMAAAADMAAbAAAAAyRtYXRjaAAOAAAACGFjdGl2ZQABAAAAAAAA",
-                      "definitionSha256": "7d123bcd0fad16b6d4f85b4fd79bad6dd6a407a8c75fc376280354183ed6e620"
-                    },
-                    "normalizedOwner": {
-                      "engine": "mongodb",
-                      "kind": "ptah.run/mongodb/view",
-                      "name": "conformance_view"
-                    },
-                    "canonicalFormat": "ptah.run/mongodb/view/operation-v1",
-                    "canonicalProjection": "eyJvcCI6ImRyb3BWaWV3IiwiY29sbGVjdGlvbiI6ImNvbmZvcm1hbmNlX3ZpZXciLCJleHBlY3QiOnsidmlldyI6eyJ2aWV3T24iOiJjb25mb3JtYW5jZV9iYXNlIiwicGlwZWxpbmUiOlt7IiRtYXRjaCI6eyJhY3RpdmUiOnRydWV9fV19fX0=",
-                    "operationSemantics": {
-                      "impact": "BEHAVIORAL",
-                      "reason": "readers of the view lose it; a view holds no documents",
-                      "access": "UNCHANGED",
-                      "accessReason": "MongoDB collection, index and view metadata grants no privileges"
-                    }
-                  },
-                  "role": "STATEMENT"
-                }
-              }
-            ]
-          }
-        }
-      }
-    ],
-    "refused": [
-      {
-        "changeId": "0",
-        "native": {
-          "providerId": "github.com/stokaro/ptah-mongodb-plugin",
-          "kind": "ptah.run/mongodb/view",
-          "schemaVersion": 1,
-          "encoding": "bson",
-          "owner": {
-            "engine": "mongodb",
-            "kind": "ptah.run/mongodb/view",
-            "name": "absent_view"
-          },
-          "payload": "lAAAAAJvcAAJAAAAZHJvcFZpZXcAAmNvbGxlY3Rpb24ADAAAAGFic2VudF92aWV3AANleHBlY3QAWgAAAAN2aWV3AE8AAAACdmlld09uABEAAABjb25mb3JtYW5jZV9iYXNlAARwaXBlbGluZQAjAAAAAzAAGwAAAAMkbWF0Y2gADgAAAAhhY3RpdmUAAQAAAAAAAA==",
-          "definitionSha256": "7d123bcd0fad16b6d4f85b4fd79bad6dd6a407a8c75fc376280354183ed6e620"
-        }
-      },
-      {
-        "changeId": "1",
-        "native": {
-          "providerId": "github.com/stokaro/ptah-mongodb-plugin",
-          "kind": "ptah.run/mongodb/document-operation",
-          "schemaVersion": 1,
-          "encoding": "bson",
-          "owner": {
-            "engine": "mongodb",
-            "kind": "ptah.run/mongodb/collection",
-            "name": "absent"
-          },
-          "payload": "QwAAAAJvcAAHAAAAaW5zZXJ0AAJjb2xsZWN0aW9uAAcAAABhYnNlbnQABGRvY3VtZW50cwANAAAAAzAABQAAAAAAAA==",
-          "definitionSha256": "4fc5cb57b350d77257c473b65fc51de69270c6d41a43d5b5e3872f8471727d6d"
-        }
-      }
-    ]
-  },
   "models": [
     {
       "owner": "github.com/stokaro/ptah-mongodb-plugin",
@@ -508,5 +985,140 @@
       "schema_version": 1,
       "definition_sha256": "ec14a92f7b852cd5bc199e94d480d0f66e9d3f2b5a3e4a16aa9e402bcee546e3"
     }
-  ]
+  ],
+  "live": {
+    "changes": [
+      {
+        "name": "collection",
+        "apply": {
+          "render": {
+            "engine": "mongodb",
+            "changes": [
+              {
+                "id": "0.0 createCollection",
+                "object": {
+                  "engine": "mongodb",
+                  "kind": "ptah.run/mongodb/collection",
+                  "name": "conformance_collection"
+                },
+                "native": {
+                  "value": {
+                    "id": "0.0 createCollection",
+                    "value": {
+                      "providerId": "github.com/stokaro/ptah-mongodb-plugin",
+                      "kind": "ptah.run/mongodb/collection",
+                      "schemaVersion": 1,
+                      "encoding": "bson",
+                      "owner": {
+                        "engine": "mongodb",
+                        "kind": "ptah.run/mongodb/collection",
+                        "name": "conformance_collection"
+                      },
+                      "payload": "rQAAAAJvcAARAAAAY3JlYXRlQ29sbGVjdGlvbgACY29sbGVjdGlvbgAXAAAAY29uZm9ybWFuY2VfY29sbGVjdGlvbgADYm9keQBiAAAAA3ZhbGlkYXRvcgA0AAAAAyRqc29uU2NoZW1hACIAAAAEcmVxdWlyZWQAEwAAAAIwAAcAAABhY3RpdmUAAAAAAnZhbGlkYXRpb25MZXZlbAAJAAAAbW9kZXJhdGUAAAA=",
+                      "definitionSha256": "21dc80817815a4368ae3d55943d6e63879a304c05c40cb02dda6f13b18f61718"
+                    },
+                    "normalizedOwner": {
+                      "engine": "mongodb",
+                      "kind": "ptah.run/mongodb/collection",
+                      "name": "conformance_collection"
+                    },
+                    "canonicalFormat": "ptah.run/mongodb/collection/operation-v1",
+                    "canonicalProjection": "eyJvcCI6ImNyZWF0ZUNvbGxlY3Rpb24iLCJjb2xsZWN0aW9uIjoiY29uZm9ybWFuY2VfY29sbGVjdGlvbiIsImJvZHkiOnsidmFsaWRhdG9yIjp7IiRqc29uU2NoZW1hIjp7InJlcXVpcmVkIjpbImFjdGl2ZSJdfX0sInZhbGlkYXRpb25MZXZlbCI6Im1vZGVyYXRlIn19",
+                    "operationSemantics": {
+                      "impact": "ADDITIVE",
+                      "reason": "creates a namespace that does not exist",
+                      "access": "UNCHANGED",
+                      "accessReason": "MongoDB collection, index and view metadata grants no privileges"
+                    }
+                  },
+                  "role": "STATEMENT"
+                }
+              }
+            ]
+          }
+        },
+        "revert": {
+          "render": {
+            "engine": "mongodb",
+            "changes": [
+              {
+                "id": "0.0 dropCollection",
+                "object": {
+                  "engine": "mongodb",
+                  "kind": "ptah.run/mongodb/collection",
+                  "name": "conformance_collection"
+                },
+                "native": {
+                  "value": {
+                    "id": "0.0 dropCollection",
+                    "value": {
+                      "providerId": "github.com/stokaro/ptah-mongodb-plugin",
+                      "kind": "ptah.run/mongodb/collection",
+                      "schemaVersion": 1,
+                      "encoding": "bson",
+                      "owner": {
+                        "engine": "mongodb",
+                        "kind": "ptah.run/mongodb/collection",
+                        "name": "conformance_collection"
+                      },
+                      "payload": "uwAAAAJvcAAPAAAAZHJvcENvbGxlY3Rpb24AAmNvbGxlY3Rpb24AFwAAAGNvbmZvcm1hbmNlX2NvbGxlY3Rpb24AA2V4cGVjdABwAAAAA29wdGlvbnMAYgAAAAN2YWxpZGF0b3IANAAAAAMkanNvblNjaGVtYQAiAAAABHJlcXVpcmVkABMAAAACMAAHAAAAYWN0aXZlAAAAAAJ2YWxpZGF0aW9uTGV2ZWwACQAAAG1vZGVyYXRlAAAAAA==",
+                      "definitionSha256": "21dc80817815a4368ae3d55943d6e63879a304c05c40cb02dda6f13b18f61718"
+                    },
+                    "normalizedOwner": {
+                      "engine": "mongodb",
+                      "kind": "ptah.run/mongodb/collection",
+                      "name": "conformance_collection"
+                    },
+                    "canonicalFormat": "ptah.run/mongodb/collection/operation-v1",
+                    "canonicalProjection": "eyJvcCI6ImRyb3BDb2xsZWN0aW9uIiwiY29sbGVjdGlvbiI6ImNvbmZvcm1hbmNlX2NvbGxlY3Rpb24iLCJleHBlY3QiOnsib3B0aW9ucyI6eyJ2YWxpZGF0b3IiOnsiJGpzb25TY2hlbWEiOnsicmVxdWlyZWQiOlsiYWN0aXZlIl19fSwidmFsaWRhdGlvbkxldmVsIjoibW9kZXJhdGUifX19",
+                    "operationSemantics": {
+                      "impact": "DESTRUCTIVE",
+                      "reason": "drops the collection and every document in it; recreating it does not restore them",
+                      "access": "UNCHANGED",
+                      "accessReason": "MongoDB collection, index and view metadata grants no privileges"
+                    }
+                  },
+                  "role": "STATEMENT"
+                }
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "refused": [
+      {
+        "changeId": "0.0 dropView",
+        "native": {
+          "providerId": "github.com/stokaro/ptah-mongodb-plugin",
+          "kind": "ptah.run/mongodb/view",
+          "schemaVersion": 1,
+          "encoding": "bson",
+          "owner": {
+            "engine": "mongodb",
+            "kind": "ptah.run/mongodb/view",
+            "name": "absent_view"
+          },
+          "payload": "lAAAAAJvcAAJAAAAZHJvcFZpZXcAAmNvbGxlY3Rpb24ADAAAAGFic2VudF92aWV3AANleHBlY3QAWgAAAAN2aWV3AE8AAAACdmlld09uABEAAABjb25mb3JtYW5jZV9iYXNlAARwaXBlbGluZQAjAAAAAzAAGwAAAAMkbWF0Y2gADgAAAAhhY3RpdmUAAQAAAAAAAA==",
+          "definitionSha256": "7d123bcd0fad16b6d4f85b4fd79bad6dd6a407a8c75fc376280354183ed6e620"
+        }
+      },
+      {
+        "changeId": "1",
+        "native": {
+          "providerId": "github.com/stokaro/ptah-mongodb-plugin",
+          "kind": "ptah.run/mongodb/document-operation",
+          "schemaVersion": 1,
+          "encoding": "bson",
+          "owner": {
+            "engine": "mongodb",
+            "kind": "ptah.run/mongodb/collection",
+            "name": "absent"
+          },
+          "payload": "QwAAAAJvcAAHAAAAaW5zZXJ0AAJjb2xsZWN0aW9uAAcAAABhYnNlbnQABGRvY3VtZW50cwANAAAAAzAABQAAAAAAAA==",
+          "definitionSha256": "4fc5cb57b350d77257c473b65fc51de69270c6d41a43d5b5e3872f8471727d6d"
+        }
+      }
+    ]
+  }
 }

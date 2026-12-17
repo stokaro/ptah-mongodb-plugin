@@ -13,6 +13,7 @@ import (
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 
 	"github.com/stokaro/ptah-mongodb-plugin/internal/backend"
+	"github.com/stokaro/ptah-mongodb-plugin/internal/conformancefixture"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/model"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/testcheck"
 )
@@ -43,8 +44,10 @@ func (s server) collectionUUID(c *qt.C, database, name string) []byte {
 // a provider restarted between sessions, two inspections of an unchanged
 // database that agree, a login with the canary as its password, a lock two
 // processes contend for, transactions, a history read, changes applied and
-// reverted, and units the server refuses: a stale schema operation, and a
-// document operation on a collection that is not there.
+// reverted, and units the server refuses: a stale schema operation, a view
+// drop whose view is not there, and a document operation on a collection
+// that is not there. The changes and refused units of the release's
+// fixture file run beside the test's own.
 func TestConformanceLive(t *testing.T) {
 	c := testcheck.New(t)
 	server := liveServer(c)
@@ -61,11 +64,16 @@ func TestConformanceLive(t *testing.T) {
 	stale := render(c, model.Operation{Op: model.OpModifyCollection, Collection: "users", Body: b, Was: a, Expect: model.Expectation{UUID: make([]byte, 16)}})
 	refused, err := backend.New().Render(c.Context(), stale.Render)
 	c.Assert(err, qt.IsNil)
+	// The release's own changes and refused units run here too.
+	released, err := conformancefixture.Changes()
+	c.Assert(err, qt.IsNil)
+	releasedRefused, err := conformancefixture.Refused(c.Context())
+	c.Assert(err, qt.IsNil)
 	config := conformanceConfig(c)
 	config.CredentialAddress = server.addressWithLogin(c, database, "conformance", conformance.Canary)
 	config.Live = &conformance.Live{
 		Address: address,
-		Changes: []conformance.Change{
+		Changes: append([]conformance.Change{
 			{
 				Name:   "index",
 				Apply:  render(c, model.Operation{Op: model.OpCreateIndex, Collection: "users", Index: "a_1", Body: ejson(c, `{"key":{"a":{"$numberInt":"1"}},"name":"a_1"}`), Expect: expect}),
@@ -76,10 +84,8 @@ func TestConformanceLive(t *testing.T) {
 				Apply:  render(c, model.Operation{Op: model.OpModifyCollection, Collection: "users", Body: b, Was: a, Expect: expect}),
 				Revert: render(c, model.Operation{Op: model.OpModifyCollection, Collection: "users", Body: a, Was: b, Expect: expect}),
 			},
-		},
-		Refused: append(refused.GetUnits(), &protocol.Unit{ChangeId: "1", Body: &protocol.Unit_Native{
-			Native: operationEnvelope(c, `{"op": "insert", "collection": "absent", "documents": [{}]}`),
-		}}),
+		}, released...),
+		Refused: append(refused.GetUnits(), releasedRefused...),
 		Calls: []conformance.LiveCall{{
 			Name: "history",
 			Request: func(session *protocol.Session) proto.Message {

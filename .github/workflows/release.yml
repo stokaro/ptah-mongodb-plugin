@@ -57,8 +57,9 @@ jobs:
       # every provider: schema.inspect, schema.render and units.execute.
       # conformance/fixtures.json holds the offline calls the suite sends,
       # each answered or refused as it states, and the model identities of
-      # earlier releases, which must still read. The credential address is
-      # resolved offline; no reply may quote the canary it carries.
+      # earlier releases, which must still read. go run ./cmd/conformance-fixtures
+      # writes it from the calls the integration tests send. The credential
+      # address is resolved offline; no reply may quote the canary it carries.
       - name: Check the built provider against the contract
         env:
           PTAH_CONFORMANCE_CREDENTIAL_ADDRESS: mongodb://conformance:ptah-conformance-canary-3f9c1a@127.0.0.1:1/app
@@ -172,8 +173,9 @@ jobs:
       # every provider: schema.inspect, schema.render and units.execute.
       # conformance/fixtures.json holds the offline calls the suite sends,
       # each answered or refused as it states, and the model identities of
-      # earlier releases, which must still read. The credential address is
-      # resolved offline; no reply may quote the canary it carries.
+      # earlier releases, which must still read. go run ./cmd/conformance-fixtures
+      # writes it from the calls the integration tests send. The credential
+      # address is resolved offline; no reply may quote the canary it carries.
       - name: Check the built provider against the contract
         env:
           PTAH_CONFORMANCE_CREDENTIAL_ADDRESS: mongodb://conformance:ptah-conformance-canary-3f9c1a@127.0.0.1:1/app
