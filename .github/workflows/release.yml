@@ -56,7 +56,7 @@ jobs:
       # The suite's default -require is what Ptah at contract 26.8 requires of
       # every provider: schema.inspect, schema.render and units.execute.
       - name: Check the built provider against the contract
-        run: go run ptah.run/provider-sdk/cmd/ptah-provider-conformance -executable bin/ptah-plugin-mongodb -provider-id github.com/stokaro/ptah-mongodb-plugin
+        run: go run ptah.run/provider-sdk/cmd/ptah-provider-conformance@v0.52.0 -executable bin/ptah-plugin-mongodb -provider-id github.com/stokaro/ptah-mongodb-plugin
 
       - name: Test the built provider
         env:
@@ -162,7 +162,7 @@ jobs:
       # The suite's default -require is what Ptah at contract 26.8 requires of
       # every provider: schema.inspect, schema.render and units.execute.
       - name: Check the built provider against the contract
-        run: go run ptah.run/provider-sdk/cmd/ptah-provider-conformance -executable bin/ptah-plugin-mongodb -provider-id github.com/stokaro/ptah-mongodb-plugin
+        run: go run ptah.run/provider-sdk/cmd/ptah-provider-conformance@v0.52.0 -executable bin/ptah-plugin-mongodb -provider-id github.com/stokaro/ptah-mongodb-plugin
 
       - name: Test the built provider
         env:

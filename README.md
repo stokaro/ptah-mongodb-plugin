@@ -502,6 +502,10 @@ go run ptah.run/provider-sdk/cmd/ptah-provider-conformance@v0.52.0 \
   -provider-id github.com/stokaro/ptah-mongodb-plugin
 ```
 
+With `PTAH_CONFORMANCE_ADDRESS` set to the address of a database the suite
+may change, it also opens sessions there, contends for a lock, runs
+transactions and executes units.
+
 ## Build and test
 
 The module pins the published SDK, `ptah.run/provider-sdk`, at v0.52.0, which
