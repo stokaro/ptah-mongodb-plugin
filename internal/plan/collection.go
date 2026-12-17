@@ -24,11 +24,7 @@ func (r *run) collectionOperations(c *change) ([]model.Operation, *refusal, erro
 		if refused := r.readByViews(c.subject); refused != nil {
 			return nil, refused, nil
 		}
-		uuid, refused := collectionUUID(before)
-		if refused != nil {
-			return nil, refused, nil
-		}
-		return []model.Operation{{Op: model.OpDropCollection, Collection: name, Expect: model.Expectation{UUID: uuid}}}, nil, nil
+		return []model.Operation{{Op: model.OpDropCollection, Collection: name, Expect: model.Expectation{UUID: observedUUID(before), Options: before.Options}}}, nil, nil
 	default:
 		before, err := model.DecodeCollection(c.value.Before, model.Observed)
 		if err != nil {
@@ -38,22 +34,19 @@ func (r *run) collectionOperations(c *change) ([]model.Operation, *refusal, erro
 		if err != nil {
 			return nil, nil, err
 		}
-		uuid, refused := collectionUUID(before)
-		if refused != nil {
-			return nil, refused, nil
-		}
-		return modifications(name, uuid, before, after)
+		return modifications(name, before, after)
 	}
 }
 
-// collectionUUID returns the UUID the server reported for a collection, which
-// every operation on it carries as its precondition.
-func collectionUUID(observed model.Collection) ([]byte, *refusal) {
-	if observed.Observed == nil || observed.Observed.UUID == nil {
-		return nil, refuse(protocol.PlanningDiagnostic_UNSUPPORTED_FEATURE,
-			"the server reported no UUID for the collection, so the plan cannot make sure it changes the collection it read")
+// observedUUID returns the UUID the server reported for a collection, or
+// nil. A collection a reverse plan predicts has none, and neither has a
+// time-series collection on 8.0: the operation then binds to the collection
+// by the options it expects alone.
+func observedUUID(observed model.Collection) []byte {
+	if observed.Observed == nil {
+		return nil
 	}
-	return observed.Observed.UUID, nil
+	return observed.Observed.UUID
 }
 
 // gated marks an operation that sets what only a 9.0 server takes: the
@@ -109,7 +102,10 @@ func readLevels(projection bson.Raw) levels {
 // the validator, prepares and restores constraint: four commands, and between
 // the first and the last the collection enforces the strict level only. The
 // first step says so, and is destructive.
-func modifications(name string, uuid []byte, before, after model.Collection) ([]model.Operation, *refusal, error) {
+//
+// Each step expects the options the steps before it leave, so a migration
+// file whose run stopped part way refuses to run again from the start.
+func modifications(name string, before, after model.Collection) ([]model.Operation, *refusal, error) {
 	current, desired := readLevels(before.Project()), readLevels(after.Project())
 	if current.hasMax && !desired.hasMax {
 		return nil, refuse(protocol.PlanningDiagnostic_UNSUPPORTED_FEATURE,
@@ -125,7 +121,7 @@ func modifications(name string, uuid []byte, before, after model.Collection) ([]
 	if current.action != desired.action {
 		action = bson.D{{Key: "validationAction", Value: desired.action}}
 	}
-	plan := collMods{name: name, uuid: uuid, was: before.Options}
+	plan := collMods{name: name, uuid: observedUUID(before), was: before.Options, state: before.Options}
 	constraint := model.ValidationConstraint
 	switch {
 	case current.level == constraint && desired.level == constraint && len(validator) != 0:
@@ -192,9 +188,12 @@ func (m *collMods) toConstraint(current levels, base, validator, action bson.D) 
 
 // collMods collects the collMod commands of one collection change.
 type collMods struct {
-	name       string
-	uuid       []byte
-	was        bson.Raw
+	name string
+	uuid []byte
+	was  bson.Raw
+	// state is the options the collection holds once the commands so far
+	// have run.
+	state      bson.Raw
 	operations []model.Operation
 }
 
@@ -204,9 +203,11 @@ func (m *collMods) add(body bson.D, gap bool) {
 	if len(body) == 0 {
 		return
 	}
+	set := marshal(body)
 	m.operations = append(m.operations, gated(model.Operation{
-		Op: model.OpModifyCollection, Collection: m.name, Body: marshal(body), Was: m.was, Gap: gap, Expect: model.Expectation{UUID: m.uuid},
+		Op: model.OpModifyCollection, Collection: m.name, Body: set, Was: m.was, Gap: gap, Expect: model.Expectation{UUID: m.uuid, Options: m.state},
 	}))
+	m.state = model.CollectionAfter(m.state, set)
 }
 
 func join(parts ...bson.D) bson.D {

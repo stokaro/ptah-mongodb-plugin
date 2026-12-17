@@ -21,8 +21,13 @@ func (r *run) indexOperations(c *change) ([]model.Operation, *refusal, error) {
 	}
 	drop := func(before model.Index) model.Operation {
 		e := expect
-		e.Key = before.Key()
+		e.Index = before.Spec
 		return model.Operation{Op: model.OpDropIndex, Collection: c.subject.Collection, Index: c.subject.Name, Expect: e}
+	}
+	if c.value.Action == model.ActionDrop && r.requested(model.Subject{Kind: model.KindCollection, Name: c.subject.Collection}, model.ActionDrop) {
+		// The collection's drop removes the index with it; the drop step
+		// names the index among its effects.
+		return nil, nil, nil
 	}
 	switch c.value.Action {
 	case model.ActionCreate:
@@ -50,29 +55,28 @@ func (r *run) indexOperations(c *change) ([]model.Operation, *refusal, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		expect.Key = before.Key()
 		return indexModifications(c.subject, expect, before, after), nil, nil
 	}
 }
 
 // collectionExpectation returns the precondition of an operation on an index
-// of collection: the UUID of the collection the server holds, or, for one
-// this plan creates, that a collection exists when the operation runs.
+// of collection: the UUID of the collection the server holds, when it
+// reported one. Execute requires the collection either way, so an index of
+// a collection this plan creates expects nothing more.
 func (r *run) collectionExpectation(collection string) (model.Expectation, *refusal) {
 	subject := model.Subject{Kind: model.KindCollection, Name: collection}
 	if observed, held := r.current[subject]; held && observed.Collection != nil {
-		uuid, refused := collectionUUID(*observed.Collection)
-		return model.Expectation{UUID: uuid}, refused
+		return model.Expectation{UUID: observedUUID(*observed.Collection)}, nil
 	}
-	if r.creates(subject) {
-		return model.Expectation{Fresh: true}, nil
+	if r.requested(subject, model.ActionCreate) {
+		return model.Expectation{}, nil
 	}
 	return model.Expectation{}, refuse(protocol.PlanningDiagnostic_INVALID_SCHEMA,
 		"the index's collection is neither on the server nor created by this plan, and createIndexes would create it implicitly")
 }
 
-// creates reports whether a change of the plan creates subject.
-func (r *run) creates(subject model.Subject) bool {
+// requested reports whether a change of the request takes action on subject.
+func (r *run) requested(subject model.Subject, action string) bool {
 	for _, change := range r.request.GetChanges() {
 		changed, err := model.ParseIdentity(change.GetSubject())
 		if err != nil || changed.Local() != subject {
@@ -80,7 +84,7 @@ func (r *run) creates(subject model.Subject) bool {
 		}
 		kind, _ := objectKind(change.GetValue().GetValue().GetKind())
 		decoded, err := model.DecodeChange(kind, change.GetValue().GetValue().GetPayload())
-		if err == nil && decoded.Action == model.ActionCreate {
+		if err == nil && decoded.Action == action {
 			return true
 		}
 	}
@@ -91,7 +95,8 @@ func (r *run) creates(subject model.Subject) bool {
 // key pattern: one for expireAfterSeconds and hidden, then the unique
 // conversion, prepareUnique and unique as two commands, as MongoDB requires.
 // prepareUnique left set by an earlier conversion is cleared when the
-// declaration is not unique.
+// declaration is not unique. Each command expects the specification the
+// commands before it leave.
 func indexModifications(subject model.Subject, expect model.Expectation, before, after model.Index) []model.Operation {
 	var settings bson.D
 	if seconds, ok := after.IntegerOption("expireAfterSeconds"); ok {
@@ -116,10 +121,14 @@ func indexModifications(subject model.Subject, expect model.Expectation, before,
 		bodies = append(bodies, bson.D{{Key: "prepareUnique", Value: false}})
 	}
 	operations := make([]model.Operation, 0, len(bodies))
+	state := before.Spec
 	for _, body := range bodies {
+		set, e := marshal(body), expect
+		e.Index = state
 		operations = append(operations, model.Operation{
-			Op: model.OpModifyIndex, Collection: subject.Collection, Index: subject.Name, Body: marshal(body), Was: before.Spec, Expect: expect,
+			Op: model.OpModifyIndex, Collection: subject.Collection, Index: subject.Name, Body: set, Was: before.Spec, Expect: e,
 		})
+		state = model.IndexAfter(state, set)
 	}
 	return operations
 }

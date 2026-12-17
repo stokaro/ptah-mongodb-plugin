@@ -39,7 +39,7 @@ func TestPlan_HappyPath(t *testing.T) {
 			steps: []string{
 				`0.0 createCollection users ADDITIVE {"validator":{"$jsonSchema":{"required":["email"]}}}`,
 				`1.0 createView adults ADDITIVE {"viewOn":"users","pipeline":[{"$match":{"age":{"$gte":18}}}]}`,
-				`2.0 createIndex users.email_1 ADDITIVE {"key":{"email":1},"name":"email_1"} [fresh]`,
+				`2.0 createIndex users.email_1 ADDITIVE {"key":{"email":1},"name":"email_1"}`,
 			},
 			edges:    []string{"0.0 createCollection -> 1.0 createView", "0.0 createCollection -> 2.0 createIndex"},
 			receipts: []string{"users: create (0.0 createCollection)", "adults: create (1.0 createView)", "users.email_1: create (2.0 createIndex)"},
@@ -54,45 +54,59 @@ func TestPlan_HappyPath(t *testing.T) {
 				view("adults", `{"viewOn": "users", "pipeline": []}`),
 			},
 			steps: []string{
-				`0.0 dropCollection users DESTRUCTIVE [uuid]`,
+				`0.0 dropCollection users DESTRUCTIVE [uuid options]`,
 				`1.0 dropView adults BEHAVIORAL [view]`,
 			},
 			edges:    []string{"1.0 dropView -> 0.0 dropCollection"},
-			receipts: []string{"users: drop (0.0 dropCollection)", "adults: drop (1.0 dropView)"},
+			receipts: []string{"users: drop (0.0 dropCollection)", "adults: drop (1.0 dropView)", "users.email_1: dropped with its collection ()"},
+		},
+		{
+			name:     "a collection the server reported no UUID for, bound by the options it expects",
+			desired:  []object{collection("users", `{"validator": `+newValidator+`}`)},
+			current:  []object{{kind: model.KindCollection, name: "users", doc: `{}`, noUUID: true}},
+			steps:    []string{`0.0 modifyCollection users BEHAVIORAL {"validator":{"$jsonSchema":{"required":["email","name"]}}} [options]`},
+			receipts: []string{"users: modify (0.0 modifyCollection)"},
+		},
+		{
+			name:     "an index of a collection the server reported no UUID for, which Execute reads",
+			desired:  []object{collection("users", `{}`), index("users", "email_1", emailIndex)},
+			current:  []object{{kind: model.KindCollection, name: "users", doc: `{}`, noUUID: true}},
+			steps:    []string{`0.0 createIndex users.email_1 ADDITIVE {"key":{"email":1},"name":"email_1"}`},
+			receipts: []string{"users.email_1: create (0.0 createIndex)"},
 		},
 		{
 			name:     "a validator changed in place",
 			desired:  []object{collection("users", `{"validator": `+newValidator+`, "validationAction": "warn"}`)},
 			current:  []object{collection("users", `{"validator": `+userValidator+`}`)},
-			steps:    []string{`0.0 modifyCollection users BEHAVIORAL {"validator":{"$jsonSchema":{"required":["email","name"]}},"validationAction":"warn"} [uuid]`},
+			steps:    []string{`0.0 modifyCollection users BEHAVIORAL {"validator":{"$jsonSchema":{"required":["email","name"]}},"validationAction":"warn"} [uuid options]`},
 			receipts: []string{"users: modify (0.0 modifyCollection)"},
 		},
 		{
 			name:     "a capped limit lowered",
 			desired:  []object{collection("log", `{"capped": true, "size": {"$numberLong": "4096"}, "max": {"$numberLong": "50"}}`)},
 			current:  []object{collection("log", `{"capped": true, "size": {"$numberLong": "8192"}, "max": {"$numberLong": "50"}}`)},
-			steps:    []string{`0.0 modifyCollection log DESTRUCTIVE {"cappedSize":4096} [uuid]`},
+			steps:    []string{`0.0 modifyCollection log DESTRUCTIVE {"cappedSize":4096} [uuid options]`},
 			receipts: []string{"log: modify (0.0 modifyCollection)"},
 		},
 		{
 			name:     "a capped document count lowered",
 			desired:  []object{collection("log", `{"capped": true, "size": {"$numberLong": "8192"}, "max": {"$numberLong": "10"}}`)},
 			current:  []object{collection("log", `{"capped": true, "size": {"$numberLong": "8192"}, "max": {"$numberLong": "50"}}`)},
-			steps:    []string{`0.0 modifyCollection log DESTRUCTIVE {"cappedMax":10} [uuid]`},
+			steps:    []string{`0.0 modifyCollection log DESTRUCTIVE {"cappedMax":10} [uuid options]`},
 			receipts: []string{"log: modify (0.0 modifyCollection)"},
 		},
 		{
 			name:     "a capped limit raised",
 			desired:  []object{collection("log", `{"capped": true, "size": {"$numberLong": "8192"}, "max": {"$numberLong": "100"}}`)},
 			current:  []object{collection("log", `{"capped": true, "size": {"$numberLong": "8192"}, "max": {"$numberLong": "50"}}`)},
-			steps:    []string{`0.0 modifyCollection log ADDITIVE {"cappedMax":100} [uuid]`},
+			steps:    []string{`0.0 modifyCollection log ADDITIVE {"cappedMax":100} [uuid options]`},
 			receipts: []string{"log: modify (0.0 modifyCollection)"},
 		},
 		{
 			name:     "change stream images turned on",
 			desired:  []object{collection("users", `{"changeStreamPreAndPostImages": {"enabled": true}}`)},
 			current:  []object{collection("users", `{}`)},
-			steps:    []string{`0.0 modifyCollection users BEHAVIORAL {"changeStreamPreAndPostImages":{"enabled":true}} [uuid]`},
+			steps:    []string{`0.0 modifyCollection users BEHAVIORAL {"changeStreamPreAndPostImages":{"enabled":true}} [uuid options]`},
 			receipts: []string{"users: modify (0.0 modifyCollection)"},
 		},
 		{
@@ -100,8 +114,8 @@ func TestPlan_HappyPath(t *testing.T) {
 			desired: []object{collection("users", `{"validator": `+userValidator+`, "validationLevel": "constraint"}`)},
 			current: []object{collection("users", `{"validator": `+userValidator+`}`)},
 			steps: []string{
-				`0.0 modifyCollection users BEHAVIORAL {"prepareConstraintValidationLevel":true} [uuid server 9.0]`,
-				`0.1 modifyCollection users BEHAVIORAL {"validationLevel":"constraint"} [uuid server 9.0]`,
+				`0.0 modifyCollection users BEHAVIORAL {"prepareConstraintValidationLevel":true} [uuid options server 9.0]`,
+				`0.1 modifyCollection users BEHAVIORAL {"validationLevel":"constraint"} [uuid options server 9.0]`,
 			},
 			edges:    []string{"0.0 modifyCollection -> 0.1 modifyCollection"},
 			receipts: []string{"users: modify in 2 steps (0.0 modifyCollection, 0.1 modifyCollection)"},
@@ -111,9 +125,9 @@ func TestPlan_HappyPath(t *testing.T) {
 			desired: []object{collection("users", `{"validator": `+newValidator+`, "validationLevel": "constraint", "validationAction": "errorAndLog"}`)},
 			current: []object{collection("users", `{"validator": `+userValidator+`, "validationLevel": "moderate"}`)},
 			steps: []string{
-				`0.0 modifyCollection users BEHAVIORAL {"validator":{"$jsonSchema":{"required":["email","name"]}},"validationLevel":"strict","validationAction":"errorAndLog"} [uuid server 9.0]`,
-				`0.1 modifyCollection users BEHAVIORAL {"prepareConstraintValidationLevel":true} [uuid server 9.0]`,
-				`0.2 modifyCollection users BEHAVIORAL {"validationLevel":"constraint"} [uuid server 9.0]`,
+				`0.0 modifyCollection users BEHAVIORAL {"validator":{"$jsonSchema":{"required":["email","name"]}},"validationLevel":"strict","validationAction":"errorAndLog"} [uuid options server 9.0]`,
+				`0.1 modifyCollection users BEHAVIORAL {"prepareConstraintValidationLevel":true} [uuid options server 9.0]`,
+				`0.2 modifyCollection users BEHAVIORAL {"validationLevel":"constraint"} [uuid options server 9.0]`,
 			},
 			edges:    []string{"0.0 modifyCollection -> 0.1 modifyCollection", "0.1 modifyCollection -> 0.2 modifyCollection"},
 			receipts: []string{"users: modify in 3 steps (0.0 modifyCollection, 0.1 modifyCollection, 0.2 modifyCollection)"},
@@ -123,10 +137,10 @@ func TestPlan_HappyPath(t *testing.T) {
 			desired: []object{collection("users", `{"validator": `+newValidator+`, "validationLevel": "constraint"}`)},
 			current: []object{collection("users", `{"validator": `+userValidator+`, "validationLevel": "constraint"}`)},
 			steps: []string{
-				`0.0 modifyCollection users DESTRUCTIVE {"validationLevel":"strict"} [uuid gap]`,
-				`0.1 modifyCollection users BEHAVIORAL {"validator":{"$jsonSchema":{"required":["email","name"]}}} [uuid]`,
-				`0.2 modifyCollection users BEHAVIORAL {"prepareConstraintValidationLevel":true} [uuid server 9.0]`,
-				`0.3 modifyCollection users BEHAVIORAL {"validationLevel":"constraint"} [uuid server 9.0]`,
+				`0.0 modifyCollection users DESTRUCTIVE {"validationLevel":"strict"} [uuid options gap]`,
+				`0.1 modifyCollection users BEHAVIORAL {"validator":{"$jsonSchema":{"required":["email","name"]}}} [uuid options]`,
+				`0.2 modifyCollection users BEHAVIORAL {"prepareConstraintValidationLevel":true} [uuid options server 9.0]`,
+				`0.3 modifyCollection users BEHAVIORAL {"validationLevel":"constraint"} [uuid options server 9.0]`,
 			},
 			edges: []string{
 				"0.0 modifyCollection -> 0.1 modifyCollection", "0.1 modifyCollection -> 0.2 modifyCollection",
@@ -139,8 +153,8 @@ func TestPlan_HappyPath(t *testing.T) {
 			desired: []object{collection("users", `{"validator": `+newValidator+`}`)},
 			current: []object{collection("users", `{"validator": `+userValidator+`, "validationLevel": "constraint"}`)},
 			steps: []string{
-				`0.0 modifyCollection users BEHAVIORAL {"validationLevel":"strict"} [uuid]`,
-				`0.1 modifyCollection users BEHAVIORAL {"validator":{"$jsonSchema":{"required":["email","name"]}}} [uuid]`,
+				`0.0 modifyCollection users BEHAVIORAL {"validationLevel":"strict"} [uuid options]`,
+				`0.1 modifyCollection users BEHAVIORAL {"validator":{"$jsonSchema":{"required":["email","name"]}}} [uuid options]`,
 			},
 			edges:    []string{"0.0 modifyCollection -> 0.1 modifyCollection"},
 			receipts: []string{"users: modify in 2 steps (0.0 modifyCollection, 0.1 modifyCollection)"},
@@ -150,8 +164,8 @@ func TestPlan_HappyPath(t *testing.T) {
 			desired: []object{collection("users", `{"validator": `+newValidator+`}`)},
 			current: []object{collection("users", `{"validator": `+userValidator+`, "prepareConstraintValidationLevel": true}`)},
 			steps: []string{
-				`0.0 modifyCollection users BEHAVIORAL {"prepareConstraintValidationLevel":false} [uuid server 9.0]`,
-				`0.1 modifyCollection users BEHAVIORAL {"validator":{"$jsonSchema":{"required":["email","name"]}}} [uuid]`,
+				`0.0 modifyCollection users BEHAVIORAL {"prepareConstraintValidationLevel":false} [uuid options server 9.0]`,
+				`0.1 modifyCollection users BEHAVIORAL {"validator":{"$jsonSchema":{"required":["email","name"]}}} [uuid options]`,
 			},
 			edges:    []string{"0.0 modifyCollection -> 0.1 modifyCollection"},
 			receipts: []string{"users: modify in 2 steps (0.0 modifyCollection, 0.1 modifyCollection)"},
@@ -160,21 +174,21 @@ func TestPlan_HappyPath(t *testing.T) {
 			name:     "a TTL added to an index",
 			desired:  []object{collection("users", `{}`), index("users", "seen_1", `{"key": {"seen": {"$numberInt": "1"}}, "name": "seen_1", "expireAfterSeconds": {"$numberInt": "60"}}`)},
 			current:  []object{collection("users", `{}`), index("users", "seen_1", `{"key": {"seen": {"$numberInt": "1"}}, "name": "seen_1"}`)},
-			steps:    []string{`0.0 modifyIndex users.seen_1 DESTRUCTIVE {"expireAfterSeconds":60} [uuid key]`},
+			steps:    []string{`0.0 modifyIndex users.seen_1 DESTRUCTIVE {"expireAfterSeconds":60} [uuid index]`},
 			receipts: []string{"users.seen_1: modify (0.0 modifyIndex)"},
 		},
 		{
 			name:     "a TTL shortened",
 			desired:  []object{collection("users", `{}`), index("users", "seen_1", `{"key": {"seen": {"$numberInt": "1"}}, "name": "seen_1", "expireAfterSeconds": {"$numberInt": "30"}}`)},
 			current:  []object{collection("users", `{}`), index("users", "seen_1", `{"key": {"seen": {"$numberInt": "1"}}, "name": "seen_1", "expireAfterSeconds": {"$numberInt": "60"}}`)},
-			steps:    []string{`0.0 modifyIndex users.seen_1 DESTRUCTIVE {"expireAfterSeconds":30} [uuid key]`},
+			steps:    []string{`0.0 modifyIndex users.seen_1 DESTRUCTIVE {"expireAfterSeconds":30} [uuid index]`},
 			receipts: []string{"users.seen_1: modify (0.0 modifyIndex)"},
 		},
 		{
 			name:     "a TTL lengthened and the index hidden",
 			desired:  []object{collection("users", `{}`), index("users", "seen_1", `{"key": {"seen": {"$numberInt": "1"}}, "name": "seen_1", "expireAfterSeconds": {"$numberInt": "600"}, "hidden": true}`)},
 			current:  []object{collection("users", `{}`), index("users", "seen_1", `{"key": {"seen": {"$numberInt": "1"}}, "name": "seen_1", "expireAfterSeconds": {"$numberInt": "60"}}`)},
-			steps:    []string{`0.0 modifyIndex users.seen_1 BEHAVIORAL {"expireAfterSeconds":600,"hidden":true} [uuid key]`},
+			steps:    []string{`0.0 modifyIndex users.seen_1 BEHAVIORAL {"expireAfterSeconds":600,"hidden":true} [uuid index]`},
 			receipts: []string{"users.seen_1: modify (0.0 modifyIndex)"},
 		},
 		{
@@ -182,8 +196,8 @@ func TestPlan_HappyPath(t *testing.T) {
 			desired: []object{collection("users", `{}`), index("users", "email_1", `{"key": {"email": {"$numberInt": "1"}}, "name": "email_1", "unique": true}`)},
 			current: []object{collection("users", `{}`), index("users", "email_1", emailIndex)},
 			steps: []string{
-				`0.0 modifyIndex users.email_1 BEHAVIORAL {"prepareUnique":true} [uuid key]`,
-				`0.1 modifyIndex users.email_1 BEHAVIORAL {"unique":true} [uuid key]`,
+				`0.0 modifyIndex users.email_1 BEHAVIORAL {"prepareUnique":true} [uuid index]`,
+				`0.1 modifyIndex users.email_1 BEHAVIORAL {"unique":true} [uuid index]`,
 			},
 			edges:    []string{"0.0 modifyIndex -> 0.1 modifyIndex"},
 			receipts: []string{"users.email_1: modify in 2 steps (0.0 modifyIndex, 0.1 modifyIndex)"},
@@ -192,7 +206,7 @@ func TestPlan_HappyPath(t *testing.T) {
 			name:     "a preparation left by a failed unique conversion, cleared",
 			desired:  []object{collection("users", `{}`), index("users", "email_1", emailIndex)},
 			current:  []object{collection("users", `{}`), index("users", "email_1", `{"key": {"email": {"$numberInt": "1"}}, "name": "email_1", "prepareUnique": true}`)},
-			steps:    []string{`0.0 modifyIndex users.email_1 BEHAVIORAL {"prepareUnique":false} [uuid key]`},
+			steps:    []string{`0.0 modifyIndex users.email_1 BEHAVIORAL {"prepareUnique":false} [uuid index]`},
 			receipts: []string{"users.email_1: modify (0.0 modifyIndex)"},
 		},
 		{
@@ -200,7 +214,7 @@ func TestPlan_HappyPath(t *testing.T) {
 			desired: []object{collection("users", `{}`), index("users", "email_1", `{"key": {"email": {"$numberInt": "-1"}}, "name": "email_1"}`)},
 			current: []object{collection("users", `{}`), index("users", "email_1", emailIndex)},
 			steps: []string{
-				`0.0 dropIndex users.email_1 BEHAVIORAL [uuid key]`,
+				`0.0 dropIndex users.email_1 BEHAVIORAL [uuid index]`,
 				`0.1 createIndex users.email_1 ADDITIVE {"key":{"email":-1},"name":"email_1"} [uuid]`,
 			},
 			edges:    []string{"0.0 dropIndex -> 0.1 createIndex"},
@@ -212,7 +226,7 @@ func TestPlan_HappyPath(t *testing.T) {
 			current: []object{collection("users", `{}`), index("users", "email_1", emailIndex)},
 			steps: []string{
 				`0.0 createIndex users.by_email ADDITIVE {"key":{"email":1},"name":"by_email"} [uuid]`,
-				`1.0 dropIndex users.email_1 BEHAVIORAL [uuid key]`,
+				`1.0 dropIndex users.email_1 BEHAVIORAL [uuid index]`,
 			},
 			edges:    []string{"1.0 dropIndex -> 0.0 createIndex"},
 			receipts: []string{"users.by_email: create (0.0 createIndex)", "users.email_1: drop (1.0 dropIndex)"},
@@ -222,7 +236,7 @@ func TestPlan_HappyPath(t *testing.T) {
 			desired: []object{collection("users", `{}`), index("users", "name_1", `{"key": {"name": {"$numberInt": "1"}}, "name": "name_1"}`)},
 			current: []object{collection("users", `{}`), index("users", "email_1", emailIndex)},
 			steps: []string{
-				`0.0 dropIndex users.email_1 BEHAVIORAL [uuid key]`,
+				`0.0 dropIndex users.email_1 BEHAVIORAL [uuid index]`,
 				`1.0 createIndex users.name_1 ADDITIVE {"key":{"name":1},"name":"name_1"} [uuid]`,
 			},
 			edges:    []string{"1.0 createIndex -> 0.0 dropIndex"},
@@ -349,20 +363,6 @@ func TestPlan_FailurePath(t *testing.T) {
 			},
 		},
 		{
-			name:    "a collection the server reported no UUID for",
-			desired: []object{collection("users", `{"validator": `+newValidator+`}`)},
-			current: []object{{kind: model.KindCollection, name: "users", doc: `{}`, noUUID: true}},
-			want: []string{`UNSUPPORTED_FEATURE 0: collection "users": the server reported no UUID for the collection, ` +
-				`so the plan cannot make sure it changes the collection it read`},
-		},
-		{
-			name:    "an index of a collection the server reported no UUID for",
-			desired: []object{collection("users", `{}`), index("users", "email_1", emailIndex)},
-			current: []object{{kind: model.KindCollection, name: "users", doc: `{}`, noUUID: true}},
-			want: []string{`UNSUPPORTED_FEATURE 0: index "email_1" on collection "users": the server reported no UUID for the collection, ` +
-				`so the plan cannot make sure it changes the collection it read`},
-		},
-		{
 			name:    "one refusal withholds the steps of every change",
 			desired: []object{collection("log", `{"capped": true, "size": {"$numberLong": "4096"}}`), collection("users", `{}`)},
 			current: []object{collection("log", `{"capped": true, "size": {"$numberLong": "4096"}, "max": {"$numberLong": "50"}}`)},
@@ -412,4 +412,48 @@ func TestPlan_IndexWithoutItsCollection(t *testing.T) {
 	c.Assert(err, qt.IsNil)
 	c.Assert(refusals(result), qt.DeepEquals, []string{`INVALID_SCHEMA 0: index "email_1" on collection "users": the index's collection is neither ` +
 		`on the server nor created by this plan, and createIndexes would create it implicitly`})
+}
+
+// Each step of a change expects the definition the steps before it leave,
+// as the server reports it after each command: a run that stopped part way
+// does not start again from the first step.
+func TestPlan_StepExpectations(t *testing.T) {
+	for _, test := range []struct {
+		name             string
+		desired, current []object
+		want             []string
+	}{
+		{
+			name:    "a new validator under the constraint level",
+			desired: []object{collection("users", `{"validator": `+newValidator+`, "validationLevel": "constraint"}`)},
+			current: []object{collection("users", `{"validator": `+userValidator+`, "validationLevel": "constraint"}`)},
+			want: []string{
+				`0.0 options {"validator":{"$jsonSchema":{"required":["email"]}},"validationLevel":"constraint"}`,
+				`0.1 options {"validator":{"$jsonSchema":{"required":["email"]}},"validationLevel":"strict"}`,
+				`0.2 options {"validator":{"$jsonSchema":{"required":["email","name"]}},"validationLevel":"strict"}`,
+				`0.3 options {"validator":{"$jsonSchema":{"required":["email","name"]}},"validationLevel":"strict","prepareConstraintValidationLevel":true}`,
+			},
+		},
+		{
+			name: "an index made unique with a TTL",
+			desired: []object{
+				collection("users", `{}`),
+				index("users", "email_1", `{"key": {"email": {"$numberInt": "1"}}, "name": "email_1", "unique": true, "expireAfterSeconds": {"$numberInt": "60"}}`),
+			},
+			current: []object{collection("users", `{}`), index("users", "email_1", emailIndex)},
+			want: []string{
+				`0.0 index {"key":{"email":1},"name":"email_1"}`,
+				`0.1 index {"key":{"email":1},"name":"email_1","expireAfterSeconds":60}`,
+				`0.2 index {"key":{"email":1},"name":"email_1","expireAfterSeconds":60,"prepareUnique":true}`,
+			},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := testcheck.New(t)
+
+			result := planned(c, test.desired, test.current)
+
+			c.Assert(stepExpectations(c, result), qt.DeepEquals, test.want)
+		})
+	}
 }

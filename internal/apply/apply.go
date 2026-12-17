@@ -361,48 +361,98 @@ func line(version string) string {
 	return fmt.Sprintf("%d.%d", parts[0], parts[1])
 }
 
-// precondition checks what the plan expects of the database before an
-// operation, and returns the collection UUID the command carries, or why the
-// operation must not run.
+// precondition checks what an operation expects of the database before it
+// runs, and returns the collection UUID the command carries, or why the
+// operation must not run. Every operation but a creation reads its object
+// first: a view's definition, or the collection an operation acts on, its
+// options and the index it drops or changes. The command carries the UUID
+// the plan read when it has one, so the server refuses a collection
+// replaced since, and the UUID Execute read otherwise, so the server
+// refuses one replaced between the read and the command.
 func precondition(ctx context.Context, server Server, o model.Operation) ([]byte, string) {
+	switch {
+	case o.Op.Kind() == model.KindView:
+		return nil, viewPrecondition(ctx, server, o)
+	case o.Op == model.OpCreateCollection:
+		return nil, ""
+	}
+	// A time-series collection on 8.0 reports no UUID, and its bucket
+	// collection's UUID does not match it (CollectionUUIDMismatch, measured
+	// on 8.0.40), so an operation on one is sent without the check; 9.0.9
+	// reports and checks one.
+	namespace, found, err := server.Namespace(ctx, o.Collection)
+	switch {
+	case err != nil:
+		return nil, "the collection could not be read: " + cause(err)
+	case !found || namespace.Type != "collection" && namespace.Type != "timeseries":
+		return nil, "the collection is not there" + elsewhere
+	case namespace.Type == "collection" && namespace.UUID == nil:
+		return nil, "the server reports no UUID for the collection, so the command cannot name the collection the operation checked"
+	}
 	uuid := o.Expect.UUID
-	if o.Expect.Fresh {
-		// A time-series collection on 8.0 reports no UUID, and its bucket
-		// collection's UUID does not match it (CollectionUUIDMismatch,
-		// measured on 8.0.40), so an index of one the plan created is built
-		// without the check; 9.0.9 reports and checks one.
-		namespace, found, err := server.Namespace(ctx, o.Collection)
-		switch {
-		case err != nil:
-			return nil, "the collection could not be read: " + cause(err)
-		case !found || namespace.Type != "collection" && namespace.Type != "timeseries" || namespace.Type == "collection" && namespace.UUID == nil:
-			return nil, "the collection the plan creates is not there"
-		}
+	if uuid == nil {
 		uuid = namespace.UUID
 	}
-	if o.Expect.View != nil {
-		namespace, found, err := server.Namespace(ctx, o.Collection)
-		switch {
-		case err != nil:
-			return nil, "the view could not be read: " + cause(err)
-		case !found || namespace.Type != "view":
-			return nil, "the view is not there; the plan read an older state"
-		case !model.SameDocument(definition(namespace.Options), o.Expect.View):
-			return nil, "the view's definition changed since the plan read it; plan again"
+	if o.Expect.Options != nil {
+		expected, held := model.Collection{Options: o.Expect.Options}, model.Collection{Options: namespace.Options}
+		if fields := model.DifferingFields(expected.Project(), held.Project()); len(fields) != 0 {
+			return nil, differs("the collection", fields)
 		}
 	}
-	if o.Expect.Key != nil {
-		spec, found, err := server.Index(ctx, o.Collection, o.Index)
-		switch {
-		case err != nil:
-			return nil, "the index could not be read: " + cause(err)
-		case !found:
-			return nil, "the index is not there; the plan read an older state"
-		case !sameKey(spec, o.Expect.Key):
-			return nil, "the index's key pattern changed since the plan read it; plan again"
+	if o.Expect.Index != nil {
+		if reason := indexPrecondition(ctx, server, o, model.Collection{Options: namespace.Options}.Collation()); reason != "" {
+			return nil, reason
 		}
 	}
 	return uuid, ""
+}
+
+// elsewhere ends the reason an object an operation expects is missing or
+// differs: the plan, or the migration file, was made for another state.
+const elsewhere = "; the database is not in the state the plan or the migration was made for"
+
+// differs says which fields of an object differ from what an operation
+// expects, by name: a reason never quotes a value.
+func differs(object string, fields []string) string {
+	return object + " differs from what the operation expects in " + strings.Join(fields, ", ") + elsewhere
+}
+
+// viewPrecondition checks the definition a change or drop of a view
+// expects.
+func viewPrecondition(ctx context.Context, server Server, o model.Operation) string {
+	if o.Expect.View == nil {
+		return ""
+	}
+	namespace, found, err := server.Namespace(ctx, o.Collection)
+	switch {
+	case err != nil:
+		return "the view could not be read: " + cause(err)
+	case !found || namespace.Type != "view":
+		return "the view is not there" + elsewhere
+	}
+	if fields := model.DifferingFields(o.Expect.View, definition(namespace.Options)); len(fields) != 0 {
+		return differs("the view", fields)
+	}
+	return ""
+}
+
+// indexPrecondition checks the specification a change or drop of an index
+// expects. The expected specification may leave out the collation the
+// index inherits from its collection, which the server writes into the
+// specification it reports.
+func indexPrecondition(ctx context.Context, server Server, o model.Operation, inherited bson.Raw) string {
+	spec, found, err := server.Index(ctx, o.Collection, o.Index)
+	switch {
+	case err != nil:
+		return "the index could not be read: " + cause(err)
+	case !found:
+		return "the index is not there" + elsewhere
+	}
+	expected, held := model.Index{Spec: o.Expect.Index}.Project(inherited), model.Index{Spec: spec}.Project(nil)
+	if fields := model.DifferingFields(expected.Doc, held.Doc); len(fields) != 0 {
+		return differs("the index", fields)
+	}
+	return ""
 }
 
 // definition returns the viewOn and pipeline of view options, as the plan
@@ -413,17 +463,6 @@ func definition(options bson.Raw) bson.Raw {
 		return nil
 	}
 	return raw
-}
-
-// sameKey compares the key pattern of an index specification with an
-// expected one by their projections, in which 1 and 1.0 are one key.
-func sameKey(spec, key bson.Raw) bool {
-	expected, err := bson.Marshal(bson.D{{Key: "key", Value: key}})
-	if err != nil {
-		return false
-	}
-	return model.SameDocument(model.Index{Spec: spec}.Project(nil).Doc.Lookup("key").Value,
-		model.Index{Spec: expected}.Project(nil).Doc.Lookup("key").Value)
 }
 
 // command builds the one server command of an operation. collectionUUID

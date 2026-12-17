@@ -14,29 +14,57 @@ var collectionUUID = []byte("0123456789abcdef")
 
 // An operation survives its payload whole, preconditions included.
 func TestDecodeOperation_HappyPath(t *testing.T) {
-	c := testcheck.New(t)
-	want := model.Operation{
-		Op: model.OpModifyCollection, Collection: "users", Body: ejson(c, `{"validationLevel":"strict"}`), Was: ejson(c, `{"validationLevel":"constraint"}`),
-		Gap: true, Expect: model.Expectation{UUID: collectionUUID},
+	for _, test := range []struct {
+		name string
+		kind string
+		row  operationRow
+	}{
+		{name: "a collMod with the UUID and the options it expects", kind: model.KindCollection, row: operationRow{
+			op: model.OpModifyCollection, collection: "users", body: `{"validationLevel":"strict"}`, was: `{"validationLevel":"constraint"}`,
+			gap: true, uuid: true, options: `{"validationLevel":"constraint"}`,
+		}},
+		{name: "an index dropped by its specification alone", kind: model.KindIndex, row: operationRow{
+			op: model.OpDropIndex, collection: "users", index: "a_1", spec: `{"key":{"a":{"$numberInt":"1"}},"name":"a_1","unique":true}`,
+		}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := testcheck.New(t)
+			want := test.row.build(c)
+			payload, err := want.Payload()
+			c.Assert(err, qt.IsNil)
+
+			got, err := model.DecodeOperation(test.kind, payload)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.DeepEquals, want)
+		})
 	}
-	payload, err := want.Payload()
-	c.Assert(err, qt.IsNil)
+}
 
-	got, err := model.DecodeOperation(model.KindCollection, payload)
+// A migration file holds an operation without the UUID of the collection
+// the plan read, and with every definition it expects.
+func TestOperationPortable_HappyPath(t *testing.T) {
+	c := testcheck.New(t)
+	planned := operationRow{op: model.OpDropCollection, collection: "users", uuid: true, options: `{"validationLevel":"moderate"}`}.build(c)
+	want := operationRow{op: model.OpDropCollection, collection: "users", options: `{"validationLevel":"moderate"}`}.build(c)
 
-	c.Assert(err, qt.IsNil)
+	got := planned.Portable()
+
 	c.Assert(got, qt.DeepEquals, want)
+	c.Assert(got.Validate(), qt.IsNil)
+	c.Assert(planned.Expect.UUID, qt.DeepEquals, collectionUUID)
 }
 
 // operationRow describes an operation as data: the documents as canonical
-// Extended JSON, empty when absent.
+// Extended JSON, empty when absent, and spec the index specification the
+// operation expects.
 type operationRow struct {
-	name                    string
-	op                      model.Op
-	collection, index, body string
-	uuid, fresh, gap        bool
-	view, key               string
-	want                    string
+	name                         string
+	op                           model.Op
+	collection, index, body, was string
+	uuid, gap                    bool
+	options, view, spec          string
+	want                         string
 }
 
 func (r operationRow) build(c *qt.C) model.Operation {
@@ -47,8 +75,8 @@ func (r operationRow) build(c *qt.C) model.Operation {
 		}
 		return ejson(c, text)
 	}
-	o := model.Operation{Op: r.op, Collection: r.collection, Index: r.index, Body: document(r.body), Gap: r.gap,
-		Expect: model.Expectation{Fresh: r.fresh, View: document(r.view), Key: document(r.key)}}
+	o := model.Operation{Op: r.op, Collection: r.collection, Index: r.index, Body: document(r.body), Was: document(r.was), Gap: r.gap,
+		Expect: model.Expectation{Options: document(r.options), View: document(r.view), Index: document(r.spec)}}
 	if r.uuid {
 		o.Expect.UUID = collectionUUID
 	}
@@ -59,7 +87,7 @@ func (r operationRow) build(c *qt.C) model.Operation {
 // it is planned or run: no protected namespace, no _id index, no
 // precondition missing, no field its command would not take.
 func TestOperationValidate_FailurePath(t *testing.T) {
-	idKey, aKey := `{"_id":{"$numberInt":"1"}}`, `{"a":{"$numberInt":"1"}}`
+	idKey, aKey := `{"key":{"_id":{"$numberInt":"1"}},"name":"_id_"}`, `{"key":{"a":{"$numberInt":"1"}},"name":"a_1"}`
 	for _, test := range []operationRow{
 		{name: "a collection MongoDB owns", op: model.OpCreateCollection, collection: "system.profile", body: `{}`,
 			want: `.*collection "system.profile" is managed by MongoDB, not by a schema`},
@@ -67,24 +95,30 @@ func TestOperationValidate_FailurePath(t *testing.T) {
 			want: `.*collection "system.buckets.weather" is managed by MongoDB, not by a schema`},
 		{name: "the provider's checkpoint collection", op: model.OpCreateCollection, collection: "ptah.checkpoints", body: `{}`,
 			want: `.*collection "ptah.checkpoints" holds the provider's migration state, not a schema`},
-		{name: "the _id index dropped", op: model.OpDropIndex, collection: "users", index: "_id_", uuid: true, key: idKey,
+		{name: "the _id index dropped", op: model.OpDropIndex, collection: "users", index: "_id_", uuid: true, spec: idKey,
 			want: `.*the _id_ index belongs to its collection; it is never dropped or changed`},
-		{name: "the _id index hidden", op: model.OpModifyIndex, collection: "users", index: "_id_", body: `{"hidden":true}`, uuid: true, key: idKey,
+		{name: "the _id index hidden", op: model.OpModifyIndex, collection: "users", index: "_id_", body: `{"hidden":true}`, uuid: true, spec: idKey,
 			want: `.*the _id_ index belongs to its collection; it is never dropped or changed`},
-		{name: "a change to an existing collection without its UUID", op: model.OpModifyCollection, collection: "users", body: `{"validationLevel":"off"}`,
-			want: `.*an operation on an existing collection, and only one, expects its UUID`},
-		{name: "a UUID and a fresh collection at once", op: model.OpCreateIndex, collection: "users", index: "a_1",
-			body: `{"key":{"a":{"$numberInt":"1"}},"name":"a_1"}`, uuid: true, fresh: true,
-			want: `.*a precondition names a UUID or a collection the plan creates, not both`},
+		{name: "a change of a collection that expects neither its options nor its UUID", op: model.OpModifyCollection, collection: "users",
+			body: `{"validationLevel":"off"}`, want: `.*a change or drop of a collection expects the collection's options, its UUID or both`},
+		{name: "a drop of a collection that expects neither its options nor its UUID", op: model.OpDropCollection, collection: "users",
+			want: `.*a change or drop of a collection expects the collection's options, its UUID or both`},
+		{name: "a UUID on a collection the operation creates", op: model.OpCreateCollection, collection: "users", body: `{}`, uuid: true,
+			want: `.*only an operation on an existing collection expects its UUID`},
+		{name: "a collection's options expected by an index operation", op: model.OpCreateIndex, collection: "users", index: "a_1",
+			body: `{"key":{"a":{"$numberInt":"1"}},"name":"a_1"}`, options: `{}`,
+			want: `.*only a change or drop of a collection expects the collection's options`},
+		{name: "an expected index specification without a key pattern", op: model.OpDropIndex, collection: "users", index: "a_1", spec: `{"name":"a_1"}`,
+			want: `.*the expected index specification has a nonempty key pattern`},
 		{name: "a view dropped without its definition", op: model.OpDropView, collection: "adults",
 			want: `.*a change or drop of a view, and only one, expects the view's definition`},
 		{name: "an index dropped without its key pattern", op: model.OpDropIndex, collection: "users", index: "a_1", uuid: true,
-			want: `.*a change or drop of an index, and only one, expects the index's key pattern`},
+			want: `.*a change or drop of an index, and only one, expects the index's specification`},
 		{name: "a collMod field the provider does not set", op: model.OpModifyCollection, collection: "users", body: `{"viewOn":"other"}`, uuid: true,
 			want: `.*"viewOn" is not a field the modification sets`},
 		{name: "an empty collMod", op: model.OpModifyCollection, collection: "users", body: `{}`, uuid: true,
 			want: `.*a modification sets a field`},
-		{name: "an index made non-unique", op: model.OpModifyIndex, collection: "users", index: "a_1", body: `{"unique":false}`, uuid: true, key: aKey,
+		{name: "an index made non-unique", op: model.OpModifyIndex, collection: "users", index: "a_1", body: `{"unique":false}`, uuid: true, spec: aKey,
 			want: `.*collMod converts an index to unique and never back`},
 		{name: "a view's collation changed in place", op: model.OpModifyView, collection: "adults",
 			body: `{"viewOn":"users","pipeline":[],"collation":{"locale":"fr"}}`, view: `{"viewOn":"users","pipeline":[]}`,
@@ -93,7 +127,7 @@ func TestOperationValidate_FailurePath(t *testing.T) {
 			want: `.*a view cannot hold the stage \$out, which writes.*`},
 		{name: "a drop with a body", op: model.OpDropCollection, collection: "users", body: `{"a":true}`, uuid: true,
 			want: `.*a drop carries no body`},
-		{name: "a gap outside a collection change", op: model.OpModifyIndex, collection: "users", index: "a_1", body: `{"hidden":true}`, gap: true, uuid: true, key: aKey,
+		{name: "a gap outside a collection change", op: model.OpModifyIndex, collection: "users", index: "a_1", body: `{"hidden":true}`, gap: true, uuid: true, spec: aKey,
 			want: `.*only a collection modification lowers the validation level`},
 		{name: "an index specification without its name", op: model.OpCreateIndex, collection: "users", index: "a_1", body: `{"key":{"a":{"$numberInt":"1"}}}`, uuid: true,
 			want: `.*an index specification names its index`},

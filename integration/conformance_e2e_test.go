@@ -63,9 +63,9 @@ func conformanceConfig(c *qt.C) conformance.Config {
 	// The _id index is never dropped: Render refuses the operation, which a
 	// planner of this provider never writes.
 	dropID := operationChange(c, "0.0 dropIndex", model.Operation{Op: model.OpDropIndex, Collection: "users", Index: "x_1",
-		Expect: model.Expectation{UUID: make([]byte, 16), Key: ejson(c, `{"_id":{"$numberInt":"1"}}`)}})
+		Expect: model.Expectation{UUID: make([]byte, 16), Index: ejson(c, `{"key":{"_id":{"$numberInt":"1"}},"name":"_id_"}`)}})
 	refused, err := model.Operation{Op: model.OpDropIndex, Collection: "users", Index: model.IDIndexName,
-		Expect: model.Expectation{UUID: make([]byte, 16), Key: ejson(c, `{"_id":{"$numberInt":"1"}}`)}}.Payload()
+		Expect: model.Expectation{UUID: make([]byte, 16), Index: ejson(c, `{"key":{"_id":{"$numberInt":"1"}},"name":"_id_"}`)}}.Payload()
 	c.Assert(err, qt.IsNil)
 	dropID.Object.Name = model.IDIndexName
 	dropID.GetNative().GetValue().GetValue().Owner.Name = model.IDIndexName
@@ -73,7 +73,7 @@ func conformanceConfig(c *qt.C) conformance.Config {
 	dropID.GetNative().GetValue().NormalizedOwner.Name = model.IDIndexName
 	// A plan's createIndex, as Render hands it to the host for its file.
 	planned := operationChange(c, "1.0 createIndex", model.Operation{Op: model.OpCreateIndex, Collection: "users", Index: "email_1",
-		Body: ejson(c, `{"key":{"email":{"$numberInt":"1"}},"name":"email_1","unique":true}`), Expect: model.Expectation{Fresh: true}}).GetNative().GetValue().GetValue()
+		Body: ejson(c, `{"key":{"email":{"$numberInt":"1"}},"name":"email_1","unique":true}`)}).GetNative().GetValue().GetValue()
 	insert := operationEnvelope(c, `{"op": "insert", "collection": "plans", "documents": [{"_id": "free", "seats": {"$numberInt": "1"}}]}`)
 	backfill := operationEnvelope(c, `{"op": "backfill", "collection": "users", "filter": {"plan": {"$exists": false}}, "update": {"$set": {"plan": "free"}}, `+
 		`"batchSize": {"$numberInt": "500"}, "timeBudget": "10m", "converges": true}`)

@@ -81,23 +81,51 @@ type Operation struct {
 
 // Expectation is an operation's precondition. Execute checks it before it
 // dispatches the operation and refuses the operation when it no longer holds.
+//
+// An operation states the definition it expects by name: the options of the
+// collection it drops or changes, the specification of the index it drops
+// or changes, the definition of the view it changes or drops. An operation
+// that acts on an existing collection, every one but a creation and the
+// operations on a view, also needs the collection to be there; Execute
+// reads it first, and the command carries its UUID. Absence, which a
+// creation expects, is the server's own check: it refuses a namespace or an
+// index of a name it holds.
+//
+// The UUID binds an operation to the collection the plan read, one
+// incarnation in one database. A plan applied to the database it read keeps
+// it; a migration file applies to any database at its version, so it holds
+// none (see Operation.Portable).
 type Expectation struct {
 	// UUID is the collection's UUID when the plan was made. The command
 	// carries it as collectionUUID, so the server checks it atomically.
+	// Without it the command carries the UUID Execute read.
 	UUID []byte
-	// Fresh says that an earlier operation of the same plan creates the
-	// collection, so no UUID was known when the plan was made. Execute reads
-	// the UUID before it dispatches and requires a collection.
-	Fresh bool
+	// Options are the options the collection holds before the operation,
+	// as listCollections reports them. Execute compares their projection
+	// with the server's before a drop or a collMod of the collection.
+	Options bson.Raw
 	// View is the {viewOn, pipeline} a view must have before it is changed
 	// or dropped. A view has no UUID, so Execute reads it first.
 	View bson.Raw
-	// Key is the key pattern the named index must have before it is changed
-	// or dropped.
-	Key bson.Raw
+	// Index is the specification the named index holds before it is
+	// changed or dropped, as listIndexes reports it. Execute compares its
+	// projection with the server's, under the collation the index inherits
+	// from its collection when it names none.
+	Index bson.Raw
 	// Server is the release line the server and its feature compatibility
 	// version must reach, or empty.
 	Server string
+}
+
+// Portable returns the operation as a migration file holds it: without the
+// collection UUID, which names one incarnation of a collection in the
+// database a plan read. What the operation expects by name, the options,
+// specification or definition before it runs, stays, so the file applies
+// to any database at the version it was generated at, and Execute refuses
+// it on a database that differs.
+func (o Operation) Portable() Operation {
+	o.Expect.UUID = nil
+	return o
 }
 
 // Payload encodes the operation.
@@ -119,14 +147,14 @@ func (o Operation) Payload() ([]byte, error) {
 	if o.Expect.UUID != nil {
 		expect = append(expect, bson.E{Key: "uuid", Value: bson.Binary{Subtype: bson.TypeBinaryUUID, Data: o.Expect.UUID}})
 	}
-	if o.Expect.Fresh {
-		expect = append(expect, bson.E{Key: "fresh", Value: true})
+	if o.Expect.Options != nil {
+		expect = append(expect, bson.E{Key: "options", Value: o.Expect.Options})
 	}
 	if o.Expect.View != nil {
 		expect = append(expect, bson.E{Key: "view", Value: o.Expect.View})
 	}
-	if o.Expect.Key != nil {
-		expect = append(expect, bson.E{Key: "key", Value: o.Expect.Key})
+	if o.Expect.Index != nil {
+		expect = append(expect, bson.E{Key: "index", Value: o.Expect.Index})
 	}
 	if o.Expect.Server != "" {
 		expect = append(expect, bson.E{Key: "server", Value: o.Expect.Server})
@@ -195,7 +223,7 @@ func optionalString(doc bson.Raw, key string) (string, error) {
 }
 
 func decodeExpectation(doc bson.Raw) (Expectation, error) {
-	if err := onlyKeys(doc, "uuid", "fresh", "view", "key", "server"); err != nil {
+	if err := onlyKeys(doc, "uuid", "options", "view", "index", "server"); err != nil {
 		return Expectation{}, err
 	}
 	var e Expectation
@@ -206,13 +234,7 @@ func decodeExpectation(doc bson.Raw) (Expectation, error) {
 		}
 		e.UUID = slices.Clone(data)
 	}
-	if fresh, ok := lookup(doc, "fresh"); ok {
-		if fresh.Type != bson.TypeBoolean || !fresh.Boolean() {
-			return Expectation{}, fmt.Errorf("%w: expect.fresh is true or absent", ErrPayload)
-		}
-		e.Fresh = true
-	}
-	for key, target := range map[string]*bson.Raw{"view": &e.View, "key": &e.Key} {
+	for key, target := range map[string]*bson.Raw{"options": &e.Options, "view": &e.View, "index": &e.Index} {
 		if v, ok := lookup(doc, key); ok {
 			if *target, ok = v.DocumentOK(); !ok {
 				return Expectation{}, fmt.Errorf("%w: expect.%s is a document", ErrPayload, key)
@@ -258,20 +280,29 @@ func (o Operation) Validate() error {
 	return o.validateBody()
 }
 
+// onCollection are the operations that act on an existing collection.
+var onCollection = []Op{OpDropCollection, OpModifyCollection, OpCreateIndex, OpDropIndex, OpModifyIndex}
+
 func (o Operation) validateExpectation() error {
 	e := o.Expect
-	if e.UUID != nil && e.Fresh {
-		return fmt.Errorf("%w: a precondition names a UUID or a collection the plan creates, not both", ErrPayload)
+	if e.UUID != nil && !slices.Contains(onCollection, o.Op) {
+		return fmt.Errorf("%w: only an operation on an existing collection expects its UUID", ErrPayload)
 	}
-	existing := slices.Contains([]Op{OpDropCollection, OpModifyCollection, OpCreateIndex, OpDropIndex, OpModifyIndex}, o.Op)
-	if existing != (e.UUID != nil || e.Fresh) {
-		return fmt.Errorf("%w: an operation on an existing collection, and only one, expects its UUID", ErrPayload)
+	changesCollection := o.Op == OpDropCollection || o.Op == OpModifyCollection
+	if e.Options != nil && !changesCollection {
+		return fmt.Errorf("%w: only a change or drop of a collection expects the collection's options", ErrPayload)
+	}
+	if changesCollection && e.UUID == nil && e.Options == nil {
+		return fmt.Errorf("%w: a change or drop of a collection expects the collection's options, its UUID or both", ErrPayload)
 	}
 	if (o.Op == OpModifyView || o.Op == OpDropView) != (e.View != nil) {
 		return fmt.Errorf("%w: a change or drop of a view, and only one, expects the view's definition", ErrPayload)
 	}
-	if (o.Op == OpModifyIndex || o.Op == OpDropIndex) != (e.Key != nil) {
-		return fmt.Errorf("%w: a change or drop of an index, and only one, expects the index's key pattern", ErrPayload)
+	if (o.Op == OpModifyIndex || o.Op == OpDropIndex) != (e.Index != nil) {
+		return fmt.Errorf("%w: a change or drop of an index, and only one, expects the index's specification", ErrPayload)
+	}
+	if e.Index != nil && len((Index{Spec: e.Index}).Key()) <= len(emptyDocument) {
+		return fmt.Errorf("%w: the expected index specification has a nonempty key pattern", ErrPayload)
 	}
 	return nil
 }

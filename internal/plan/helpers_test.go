@@ -177,14 +177,14 @@ func expectation(o model.Operation) string {
 	if o.Expect.UUID != nil {
 		parts = append(parts, "uuid")
 	}
-	if o.Expect.Fresh {
-		parts = append(parts, "fresh")
+	if o.Expect.Options != nil {
+		parts = append(parts, "options")
 	}
 	if o.Expect.View != nil {
 		parts = append(parts, "view")
 	}
-	if o.Expect.Key != nil {
-		parts = append(parts, "key")
+	if o.Expect.Index != nil {
+		parts = append(parts, "index")
 	}
 	if o.Expect.Server != "" {
 		parts = append(parts, "server "+o.Expect.Server)
@@ -193,6 +193,41 @@ func expectation(o model.Operation) string {
 		parts = append(parts, "gap")
 	}
 	return strings.Join(parts, " ")
+}
+
+// stepExpectations renders the definition each step expects as "number
+// options {...}" or "number index {...}".
+func stepExpectations(c *qt.C, result *protocol.PlannedFeatures) []string {
+	c.Helper()
+	var out []string
+	for _, contribution := range result.GetContributions() {
+		for _, step := range contribution.GetSteps() {
+			value := step.GetOperation().GetValue().GetValue()
+			subject, err := model.ParseReference(value.GetOwner())
+			c.Assert(err, qt.IsNil)
+			operation, err := model.DecodeOperation(subject.Kind, value.GetPayload())
+			c.Assert(err, qt.IsNil)
+			number, _, _ := strings.Cut(step.GetId().GetName(), " ")
+			for _, expected := range []struct {
+				label string
+				doc   bson.Raw
+			}{{"options", operation.Expect.Options}, {"index", operation.Expect.Index}} {
+				if expected.doc != nil {
+					out = append(out, number+" "+expected.label+" "+relaxed(expected.doc))
+				}
+			}
+		}
+	}
+	return out
+}
+
+// relaxed writes a document as relaxed Extended JSON.
+func relaxed(doc bson.Raw) string {
+	text, err := bson.MarshalExtJSON(doc, false, false)
+	if err != nil {
+		return "<" + err.Error() + ">"
+	}
+	return string(text)
 }
 
 // dependencies renders each dependency as "before -> after".

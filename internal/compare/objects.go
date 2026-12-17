@@ -33,7 +33,7 @@ func (r *comparison) comparePair(subject model.Subject, desired, current entry) 
 	case model.KindCollection:
 		r.compareCollections(subject, *desired.object.Collection, *current.object.Collection, desired, current)
 	case model.KindView:
-		fields := differingFields(desired.object.View.Project(), current.object.View.Project())
+		fields := model.DifferingFields(desired.object.View.Project(), current.object.View.Project())
 		r.decide(subject, fields, viewModifiable, desired, current, "a view's collation cannot change; drop the view and create it again")
 	case model.KindIndex:
 		r.compareIndexes(subject, *desired.object.Index, *current.object.Index, desired, current)
@@ -46,7 +46,7 @@ func (r *comparison) compareCollections(subject model.Subject, desired, current 
 			current.Shape(), desired.Shape()))
 		return
 	}
-	fields := differingFields(desired.Project(), current.Project())
+	fields := model.DifferingFields(desired.Project(), current.Project())
 	if len(fields) != 0 && desired.Shape() == model.ShapeTimeSeries {
 		r.undecide(subject, "time-series collection options are not changed: "+strings.Join(fields, ", "))
 		return
@@ -75,7 +75,7 @@ func (r *comparison) decide(subject model.Subject, fields, modifiable []string, 
 func (r *comparison) compareIndexes(subject model.Subject, desired, current model.Index, desiredEntry, currentEntry entry) {
 	inherited, inheritedKnown := r.collectionCollation(subject)
 	desiredProjection := desired.Project(inherited)
-	fields := differingFields(desiredProjection.Doc, current.Project(nil).Doc)
+	fields := model.DifferingFields(desiredProjection.Doc, current.Project(nil).Doc)
 	for _, version := range model.GeneratedVersionFields {
 		declared, ok := desired.IntegerOption(version)
 		observed, _ := current.IntegerOption(version)
@@ -99,20 +99,11 @@ func (r *comparison) compareIndexes(subject model.Subject, desired, current mode
 	case slices.Equal(fields, []string{"collation"}) && r.collationDefaultsOnly(desiredProjection, current):
 		r.undecide(subject, "the collations differ only in fields the declaration leaves to the locale's defaults ("+
 			strings.Join(desiredProjection.CollationDefaulted, ", ")+"); declare them explicitly")
-	case len(withoutAll(fields, indexModifiable)) == 0 && inPlace(desired, current):
+	case len(withoutAll(fields, indexModifiable)) == 0 && model.InPlace(desired, current):
 		r.plan(subject, model.Change{Action: model.ActionModify, Before: currentEntry.payload, After: desiredEntry.payload, Fields: fields})
 	default:
 		r.plan(subject, model.Change{Action: model.ActionReplace, Before: currentEntry.payload, After: desiredEntry.payload, Fields: fields})
 	}
-}
-
-// inPlace reports whether collMod can turn the current index into the
-// desired one: it sets expireAfterSeconds and does not remove it, and it
-// makes an index unique and never the reverse.
-func inPlace(desired, current model.Index) bool {
-	_, declared := desired.IntegerOption("expireAfterSeconds")
-	_, observed := current.IntegerOption("expireAfterSeconds")
-	return (declared || !observed) && (desired.Flag("unique") || !current.Flag("unique"))
 }
 
 // collationDefaultsOnly reports whether the projected collations differ
@@ -123,7 +114,7 @@ func (r *comparison) collationDefaultsOnly(desired model.IndexProjection, curren
 	if declared == nil || observed == nil {
 		return false
 	}
-	differing := differingFields(declared, observed)
+	differing := model.DifferingFields(declared, observed)
 	return len(withoutAll(differing, desired.CollationDefaulted)) == 0
 }
 
@@ -259,42 +250,14 @@ func (r *comparison) compareCurrentOnly(subject model.Subject, current entry) {
 			return
 		}
 	case model.KindIndex:
-		owner := model.Subject{Kind: model.KindCollection, Database: subject.Database, Name: subject.Collection}
-		if subject.Name == model.IDIndexName || current.object.Index.Clustered() || r.dropped[owner] || r.timeSeriesCollection(subject) {
+		// An index of a collection the comparison drops is dropped too, as
+		// a change of its own: the collection's drop removes it, and the
+		// change records the definition that undoing the drop restores.
+		if subject.Name == model.IDIndexName || current.object.Index.Clustered() || r.timeSeriesCollection(subject) {
 			return
 		}
 	}
 	r.plan(subject, model.Change{Action: model.ActionDrop, Before: current.payload})
-}
-
-// differingFields returns the keys whose values differ between two
-// projections, in the order of desired's keys followed by keys only current
-// has.
-func differingFields(desired, current bson.Raw) []string {
-	var fields []string
-	seen := make(map[string]bool)
-	desiredElements, _ := desired.Elements()
-	for _, element := range desiredElements {
-		seen[element.Key()] = true
-		other, err := current.LookupErr(element.Key())
-		if err != nil || !rawEqual(element.Value(), other) {
-			fields = append(fields, element.Key())
-		}
-	}
-	currentElements, _ := current.Elements()
-	for _, element := range currentElements {
-		if !seen[element.Key()] {
-			fields = append(fields, element.Key())
-		}
-	}
-	return fields
-}
-
-// rawEqual compares two values byte for byte, type included: two numbers of
-// different BSON types differ unless a projection already gave them one
-// type.
-func rawEqual(a, b bson.RawValue) bool {
-	return a.Type == b.Type && bytes.Equal(a.Value, b.Value)
 }
 
 func withoutAll(fields, remove []string) []string {

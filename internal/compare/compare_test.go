@@ -239,6 +239,16 @@ func TestCompare_HappyPath(t *testing.T) {
 			[]string{"drop collection logs", "drop view active", "drop index users/email_1"},
 		},
 		{
+			// The collection's drop removes the index; the index's own drop
+			// records the definition a rollback creates again.
+			"a dropped collection's indexes, never its _id index",
+			sides{
+				current:      []object{collection("logs", `{}`), index("logs", "_id_", idIndex), index("logs", "at_1", `{"v":{"$numberInt":"2"},"key":{"at":{"$numberInt":"1"}},"name":"at_1"}`)},
+				desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"drop collection logs", "drop index logs/at_1"},
+		},
+		{
 			"a server that was not inspected",
 			sides{desired: []object{collection("users", validator)}, desiredKnown: complete, currentKnown: uninspected},
 			[]string{"undecided collection users"},

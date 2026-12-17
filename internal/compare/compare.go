@@ -134,8 +134,6 @@ type comparison struct {
 	current   side
 	changes   []planned
 	undecided []*protocol.ComparisonUndecided
-	// dropped are the collections and views a planned change drops.
-	dropped map[model.Subject]bool
 	// exclusions name objects the comparison leaves alone on both sides.
 	exclusions []*protocol.ComparisonExclusion
 	// database is the request's database path, which local objects bind to.
@@ -151,7 +149,6 @@ func (r *comparison) excluded(subject model.Subject) bool {
 }
 
 func (r *comparison) compare() {
-	r.dropped = make(map[model.Subject]bool)
 	for _, kind := range model.ObjectKinds {
 		if !slices.Contains(r.kinds, kind) {
 			continue
@@ -193,9 +190,6 @@ func (r *comparison) subjects(kind string) []model.Subject {
 
 func (r *comparison) plan(subject model.Subject, change model.Change) {
 	r.changes = append(r.changes, planned{subject: subject, change: change})
-	if change.Action == model.ActionDrop && subject.Kind != model.KindIndex {
-		r.dropped[subject] = true
-	}
 }
 
 func (r *comparison) undecide(subject model.Subject, reason string) {

@@ -315,6 +315,8 @@ func (r *run) planningStep(s *step) (*protocol.PlanningStep, error) {
 // strategy names how a change is planned, for the change's receipt.
 func strategy(c *change) string {
 	switch {
+	case len(c.steps) == 0:
+		return "dropped with its collection"
 	case c.value.Action == model.ActionReplace:
 		return "drop the index, then create it again"
 	case len(c.steps) > 1:

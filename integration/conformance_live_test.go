@@ -56,7 +56,7 @@ func TestConformanceLive(t *testing.T) {
 		doc: `{"validator":{"a":{"$exists":true}},"validationLevel":"strict","validationAction":"error"}`}.command(c))
 	uuid := server.collectionUUID(c, database, "users")
 	expect := model.Expectation{UUID: uuid}
-	key := ejson(c, `{"a":{"$numberInt":"1"}}`)
+	spec := ejson(c, `{"key":{"a":{"$numberInt":"1"}},"name":"a_1"}`)
 	a, b := ejson(c, `{"validator":{"a":{"$exists":true}}}`), ejson(c, `{"validator":{"b":{"$exists":true}}}`)
 	stale := render(c, model.Operation{Op: model.OpModifyCollection, Collection: "users", Body: b, Was: a, Expect: model.Expectation{UUID: make([]byte, 16)}})
 	refused, err := backend.New().Render(c.Context(), stale.Render)
@@ -69,7 +69,7 @@ func TestConformanceLive(t *testing.T) {
 			{
 				Name:   "index",
 				Apply:  render(c, model.Operation{Op: model.OpCreateIndex, Collection: "users", Index: "a_1", Body: ejson(c, `{"key":{"a":{"$numberInt":"1"}},"name":"a_1"}`), Expect: expect}),
-				Revert: render(c, model.Operation{Op: model.OpDropIndex, Collection: "users", Index: "a_1", Expect: model.Expectation{UUID: uuid, Key: key}}),
+				Revert: render(c, model.Operation{Op: model.OpDropIndex, Collection: "users", Index: "a_1", Expect: model.Expectation{UUID: uuid, Index: spec}}),
 			},
 			{
 				Name:   "validator",

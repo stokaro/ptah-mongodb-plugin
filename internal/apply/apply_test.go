@@ -77,7 +77,10 @@ var (
 	uuid       = []byte("0123456789abcdef")
 	other      = []byte("fedcba9876543210")
 	mongo90    = connect.Identity{Version: "9.0.9"}
-	emailKey   = doc(`{"email": 1}`)
+	emailSpec  = doc(`{"key": {"email": 1}, "name": "email_1"}`)
+	held       = map[string]connect.Namespace{"users": {Type: "collection", UUID: uuid, Options: doc(`{"validator": {"a": {"$exists": true}}}`)}}
+	usersHeld  = doc(`{"validator": {"a": {"$exists": true}}}`)
+	prepared   = doc(`{"key": {"email": 1}, "name": "email_1", "prepareUnique": true}`)
 	adultsView = doc(`{"viewOn": "users", "pipeline": [{"$match": {"adult": true}}]}`)
 )
 
@@ -123,7 +126,7 @@ func TestExecute_HappyPath(t *testing.T) {
 			server: server{identity: connect.Identity{Version: "8.0.40"}, namespaces: map[string]connect.Namespace{"users": {Type: "collection", UUID: uuid}}},
 			operations: []model.Operation{
 				createUsers(),
-				createEmail(model.Expectation{Fresh: true}),
+				createEmail(model.Expectation{}),
 			},
 			sent: []string{
 				`{"create":"users","validator":{"a":{"$exists":true}}}`,
@@ -133,23 +136,24 @@ func TestExecute_HappyPath(t *testing.T) {
 		{
 			name:       "an index of a time-series collection the plan created on 8.0, which reports no UUID",
 			server:     server{identity: connect.Identity{Version: "8.0.40"}, namespaces: map[string]connect.Namespace{"users": {Type: "timeseries"}}},
-			operations: []model.Operation{createEmail(model.Expectation{Fresh: true})},
+			operations: []model.Operation{createEmail(model.Expectation{})},
 			sent:       []string{`{"createIndexes":"users","indexes":[{"key":{"email":1},"name":"email_1"}]}`},
 		},
 		{
 			name:       "the constraint level on 9.0 with its feature compatibility version",
-			server:     server{identity: mongo90, fcv: "9.0"},
+			server:     server{identity: mongo90, fcv: "9.0", namespaces: held},
 			operations: []model.Operation{modifyUsers(`{"validationLevel": "constraint"}`, model.Expectation{UUID: uuid, Server: model.ServerLine})},
 			sent: []string{
 				`{"collMod":"users","validationLevel":"constraint","collectionUUID":{"$binary":{"base64":"MDEyMzQ1Njc4OWFiY2RlZg==","subType":"04"}}}`,
 			},
 		},
 		{
-			name:   "an index changed and dropped once its key pattern is checked",
-			server: server{identity: mongo90, indexes: map[string]bson.Raw{"users.email_1": doc(`{"v": 2, "key": {"email": 1.0}, "name": "email_1"}`)}},
+			name: "an index changed and dropped once its specification is checked",
+			server: server{identity: mongo90, namespaces: held,
+				indexes: map[string]bson.Raw{"users.email_1": doc(`{"v": 2, "key": {"email": 1.0}, "name": "email_1"}`)}},
 			operations: []model.Operation{
-				{Op: model.OpModifyIndex, Collection: "users", Index: "email_1", Body: doc(`{"hidden": true}`), Expect: model.Expectation{UUID: uuid, Key: emailKey}},
-				{Op: model.OpDropIndex, Collection: "users", Index: "email_1", Expect: model.Expectation{UUID: uuid, Key: emailKey}},
+				{Op: model.OpModifyIndex, Collection: "users", Index: "email_1", Body: doc(`{"hidden": true}`), Expect: model.Expectation{UUID: uuid, Index: emailSpec}},
+				{Op: model.OpDropIndex, Collection: "users", Index: "email_1", Expect: model.Expectation{UUID: uuid, Index: emailSpec}},
 			},
 			sent: []string{
 				`{"collMod":"users","index":{"name":"email_1","hidden":true},"collectionUUID":{"$binary":{"base64":"MDEyMzQ1Njc4OWFiY2RlZg==","subType":"04"}}}`,
@@ -164,6 +168,26 @@ func TestExecute_HappyPath(t *testing.T) {
 				{Op: model.OpDropView, Collection: "adults", Expect: model.Expectation{View: adultsView}},
 			},
 			sent: []string{`{"collMod":"adults","viewOn":"users","pipeline":[]}`, `{"drop":"adults"}`},
+		},
+		{
+			name:   "a collection changed and dropped by a migration file, bound to the UUID read before each command",
+			server: server{identity: mongo90, namespaces: held},
+			operations: []model.Operation{
+				modifyUsers(`{"validationAction": "warn"}`, model.Expectation{Options: usersHeld}),
+				{Op: model.OpDropCollection, Collection: "users", Expect: model.Expectation{Options: usersHeld}},
+			},
+			sent: []string{
+				`{"collMod":"users","validationAction":"warn","collectionUUID":{"$binary":{"base64":"MDEyMzQ1Njc4OWFiY2RlZg==","subType":"04"}}}`,
+				`{"drop":"users","collectionUUID":{"$binary":{"base64":"MDEyMzQ1Njc4OWFiY2RlZg==","subType":"04"}}}`,
+			},
+		},
+		{
+			name: "an index dropped by a migration file, whose collection holds a collation the index inherits",
+			server: server{identity: mongo90,
+				namespaces: map[string]connect.Namespace{"users": {Type: "collection", UUID: other, Options: doc(`{"collation": {"locale": "fr", "strength": 2}}`)}},
+				indexes:    map[string]bson.Raw{"users.email_1": doc(`{"v": 2, "key": {"email": 1}, "name": "email_1", "collation": {"locale": "fr", "strength": 2}}`)}},
+			operations: []model.Operation{{Op: model.OpDropIndex, Collection: "users", Index: "email_1", Expect: model.Expectation{Index: emailSpec}}},
+			sent:       []string{`{"dropIndexes":"users","index":"email_1","collectionUUID":{"$binary":{"base64":"ZmVkY2JhOTg3NjU0MzIxMA==","subType":"04"}}}`},
 		},
 	}
 	for _, test := range tests {
@@ -249,7 +273,7 @@ func TestExecute_FailurePath(t *testing.T) {
 		},
 		{
 			name:   "a collection replaced after the plan read it",
-			server: server{identity: mongo90, answers: []answer{{}, {err: &connect.RefusedError{Code: 361, Name: "CollectionUUIDMismatch"}}}},
+			server: server{identity: mongo90, namespaces: held, answers: []answer{{}, {err: &connect.RefusedError{Code: 361, Name: "CollectionUUIDMismatch"}}}},
 			operations: []model.Operation{
 				modifyUsers(`{"validator": {}}`, model.Expectation{UUID: uuid}),
 				modifyUsers(`{"validationAction": "warn"}`, model.Expectation{UUID: uuid}),
@@ -277,7 +301,7 @@ func TestExecute_FailurePath(t *testing.T) {
 			server: server{identity: mongo90, namespaces: map[string]connect.Namespace{"users": {Type: "collection", UUID: uuid}}, answers: []answer{{}, {err: connect.ErrOutcome}}},
 			operations: []model.Operation{
 				createUsers(),
-				createEmail(model.Expectation{Fresh: true}),
+				createEmail(model.Expectation{}),
 				modifyUsers(`{"validationAction": "warn"}`, model.Expectation{UUID: uuid}),
 			},
 			outcome: protocol.Execution_UNKNOWN, applied: 1, sent: 2,
@@ -286,21 +310,23 @@ func TestExecute_FailurePath(t *testing.T) {
 		{
 			name:       "a collection the plan creates, missing when its index is built",
 			server:     server{identity: mongo90},
-			operations: []model.Operation{createUsers(), createEmail(model.Expectation{Fresh: true})},
+			operations: []model.Operation{createUsers(), createEmail(model.Expectation{})},
 			outcome:    protocol.Execution_PARTIAL, applied: 1, sent: 1,
-			reason: `createIndex of index "email_1" on collection "users": the collection the plan creates is not there`,
+			reason: `createIndex of index "email_1" on collection "users": the collection is not there; ` +
+				`the database is not in the state the plan or the migration was made for`,
 		},
 		{
-			name:       "a view where the plan created a collection",
+			name:       "a view where an index expects its collection",
 			server:     server{identity: mongo90, namespaces: map[string]connect.Namespace{"users": {Type: "view"}}},
-			operations: []model.Operation{createEmail(model.Expectation{Fresh: true})},
+			operations: []model.Operation{createEmail(model.Expectation{})},
 			outcome:    protocol.Execution_NOT_APPLIED,
-			reason:     `createIndex of index "email_1" on collection "users": the collection the plan creates is not there`,
+			reason: `createIndex of index "email_1" on collection "users": the collection is not there; ` +
+				`the database is not in the state the plan or the migration was made for`,
 		},
 		{
 			name:       "a collection that cannot be read",
 			server:     server{identity: mongo90, readErr: connect.ErrUnavailable},
-			operations: []model.Operation{createEmail(model.Expectation{Fresh: true})},
+			operations: []model.Operation{createEmail(model.Expectation{})},
 			outcome:    protocol.Execution_NOT_APPLIED,
 			reason:     `createIndex of index "email_1" on collection "users": the collection could not be read: the MongoDB server did not answer`,
 		},
@@ -309,41 +335,84 @@ func TestExecute_FailurePath(t *testing.T) {
 			server:     server{identity: mongo90, namespaces: map[string]connect.Namespace{"adults": {Type: "view", Options: doc(`{"viewOn": "users", "pipeline": []}`)}}},
 			operations: []model.Operation{{Op: model.OpDropView, Collection: "adults", Expect: model.Expectation{View: adultsView}}},
 			outcome:    protocol.Execution_NOT_APPLIED,
-			reason:     `dropView of view "adults": the view's definition changed since the plan read it; plan again`,
+			reason: `dropView of view "adults": the view differs from what the operation expects in pipeline; ` +
+				`the database is not in the state the plan or the migration was made for`,
 		},
 		{
 			name:       "a view that became a collection",
 			server:     server{identity: mongo90, namespaces: map[string]connect.Namespace{"adults": {Type: "collection", UUID: other}}},
 			operations: []model.Operation{{Op: model.OpDropView, Collection: "adults", Expect: model.Expectation{View: adultsView}}},
 			outcome:    protocol.Execution_NOT_APPLIED,
-			reason:     `dropView of view "adults": the view is not there; the plan read an older state`,
+			reason:     `dropView of view "adults": the view is not there; the database is not in the state the plan or the migration was made for`,
 		},
 		{
 			name: "a unique conversion over documents that share a key",
-			server: server{identity: mongo90, indexes: map[string]bson.Raw{"users.email_1": doc(`{"key": {"email": 1}, "name": "email_1", "prepareUnique": true}`)},
+			server: server{identity: mongo90, namespaces: held, indexes: map[string]bson.Raw{"users.email_1": prepared},
 				answers: []answer{{err: &connect.RefusedError{Code: 359, Name: "CannotConvertIndexToUnique"}}}},
-			operations: []model.Operation{{Op: model.OpModifyIndex, Collection: "users", Index: "email_1", Body: doc(`{"unique": true}`), Expect: model.Expectation{UUID: uuid, Key: emailKey}}},
+			operations: []model.Operation{{Op: model.OpModifyIndex, Collection: "users", Index: "email_1", Body: doc(`{"unique": true}`), Expect: model.Expectation{UUID: uuid, Index: prepared}}},
 			outcome:    protocol.Execution_NOT_APPLIED, sent: 1,
 			reason: `modifyIndex of index "email_1" on collection "users": the server refused the command (CannotConvertIndexToUnique, 359): ` +
 				`documents share a key; the index stays prepared and refuses new duplicates until they are resolved`,
 		},
 		{
 			name:       "an index whose key pattern changed",
-			server:     server{identity: mongo90, indexes: map[string]bson.Raw{"users.email_1": doc(`{"key": {"email": -1}, "name": "email_1"}`)}},
-			operations: []model.Operation{{Op: model.OpDropIndex, Collection: "users", Index: "email_1", Expect: model.Expectation{UUID: uuid, Key: emailKey}}},
+			server:     server{identity: mongo90, namespaces: held, indexes: map[string]bson.Raw{"users.email_1": doc(`{"key": {"email": -1}, "name": "email_1"}`)}},
+			operations: []model.Operation{{Op: model.OpDropIndex, Collection: "users", Index: "email_1", Expect: model.Expectation{UUID: uuid, Index: emailSpec}}},
 			outcome:    protocol.Execution_NOT_APPLIED,
-			reason:     `dropIndex of index "email_1" on collection "users": the index's key pattern changed since the plan read it; plan again`,
+			reason: `dropIndex of index "email_1" on collection "users": the index differs from what the operation expects in key; ` +
+				`the database is not in the state the plan or the migration was made for`,
+		},
+		{
+			name: "an index made unique or given a TTL since the file was generated",
+			server: server{identity: mongo90, namespaces: held,
+				indexes: map[string]bson.Raw{"users.email_1": doc(`{"key": {"email": 1}, "name": "email_1", "unique": true, "expireAfterSeconds": 60}`)}},
+			operations: []model.Operation{{Op: model.OpDropIndex, Collection: "users", Index: "email_1", Expect: model.Expectation{Index: emailSpec}}},
+			outcome:    protocol.Execution_NOT_APPLIED,
+			reason: `dropIndex of index "email_1" on collection "users": the index differs from what the operation expects in expireAfterSeconds, unique; ` +
+				`the database is not in the state the plan or the migration was made for`,
+		},
+		{
+			name:       "a collection whose validator changed since the file was generated",
+			server:     server{identity: mongo90, namespaces: held},
+			operations: []model.Operation{modifyUsers(`{"validationAction": "warn"}`, model.Expectation{Options: doc(`{"validator": {"b": {"$exists": true}}}`)})},
+			outcome:    protocol.Execution_NOT_APPLIED,
+			reason: `modifyCollection of collection "users": the collection differs from what the operation expects in validator; ` +
+				`the database is not in the state the plan or the migration was made for`,
+		},
+		{
+			name:       "a collection a file drops, holding options it does not expect",
+			server:     server{identity: mongo90, namespaces: held},
+			operations: []model.Operation{{Op: model.OpDropCollection, Collection: "users", Expect: model.Expectation{Options: doc(`{}`)}}},
+			outcome:    protocol.Execution_NOT_APPLIED,
+			reason: `dropCollection of collection "users": the collection differs from what the operation expects in validator; ` +
+				`the database is not in the state the plan or the migration was made for`,
+		},
+		{
+			name:       "a collection the server reports no UUID for",
+			server:     server{identity: mongo90, namespaces: map[string]connect.Namespace{"users": {Type: "collection", Options: usersHeld}}},
+			operations: []model.Operation{modifyUsers(`{"validationAction": "warn"}`, model.Expectation{Options: usersHeld})},
+			outcome:    protocol.Execution_NOT_APPLIED,
+			reason:     `modifyCollection of collection "users": the server reports no UUID for the collection, so the command cannot name the collection the operation checked`,
+		},
+		{
+			name:       "a collection a file changes, gone",
+			server:     server{identity: mongo90},
+			operations: []model.Operation{modifyUsers(`{"validationAction": "warn"}`, model.Expectation{Options: usersHeld})},
+			outcome:    protocol.Execution_NOT_APPLIED,
+			reason: `modifyCollection of collection "users": the collection is not there; ` +
+				`the database is not in the state the plan or the migration was made for`,
 		},
 		{
 			name:       "an index that is gone",
-			server:     server{identity: mongo90},
-			operations: []model.Operation{{Op: model.OpDropIndex, Collection: "users", Index: "email_1", Expect: model.Expectation{UUID: uuid, Key: emailKey}}},
+			server:     server{identity: mongo90, namespaces: held},
+			operations: []model.Operation{{Op: model.OpDropIndex, Collection: "users", Index: "email_1", Expect: model.Expectation{UUID: uuid, Index: emailSpec}}},
 			outcome:    protocol.Execution_NOT_APPLIED,
-			reason:     `dropIndex of index "email_1" on collection "users": the index is not there; the plan read an older state`,
+			reason: `dropIndex of index "email_1" on collection "users": the index is not there; ` +
+				`the database is not in the state the plan or the migration was made for`,
 		},
 		{
 			name:       "an index that existed already",
-			server:     server{identity: mongo90, answers: []answer{{reply: doc(`{"numIndexesBefore": 2, "numIndexesAfter": 2, "ok": 1}`)}}},
+			server:     server{identity: mongo90, namespaces: held, answers: []answer{{reply: doc(`{"numIndexesBefore": 2, "numIndexesAfter": 2, "ok": 1}`)}}},
 			operations: []model.Operation{createEmail(model.Expectation{UUID: uuid})},
 			outcome:    protocol.Execution_NOT_APPLIED, sent: 1,
 			reason: `createIndex of index "email_1" on collection "users": the index already existed, so the command changed nothing; the plan read an older state`,
@@ -390,7 +459,7 @@ func TestExecute_LongReason(t *testing.T) {
 	name := strings.Repeat("é", 120)
 	s := server{identity: mongo90}
 
-	_, err := execute(context.Background(), c, &s, model.Operation{Op: model.OpDropIndex, Collection: name, Index: name, Expect: model.Expectation{UUID: uuid, Key: emailKey}})
+	_, err := execute(context.Background(), c, &s, model.Operation{Op: model.OpDropIndex, Collection: name, Index: name, Expect: model.Expectation{UUID: uuid, Index: emailSpec}})
 
 	var failed *provider.ExecutionError
 	c.Assert(err, qt.ErrorAs, &failed)
