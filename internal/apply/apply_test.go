@@ -1,0 +1,379 @@
+package apply_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	qt "github.com/frankban/quicktest"
+	"go.mongodb.org/mongo-driver/v2/bson"
+	protocol "ptah.run/provider-sdk/protocol/experimental"
+	"ptah.run/provider-sdk/provider"
+
+	"github.com/stokaro/ptah-mongodb-plugin/internal/apply"
+	"github.com/stokaro/ptah-mongodb-plugin/internal/connect"
+	"github.com/stokaro/ptah-mongodb-plugin/internal/model"
+	"github.com/stokaro/ptah-mongodb-plugin/internal/testcheck"
+)
+
+// server is a scripted session: what it says it is, what it holds, and the
+// answer to each command in turn. It records every command it is sent.
+type server struct {
+	identity    connect.Identity
+	identifyErr error
+	fcv         string
+	namespaces  map[string]connect.Namespace
+	readErr     error
+	indexes     map[string]bson.Raw
+	answers     []answer
+	sent        []string
+}
+
+// answer is the reply to one command, or its error.
+type answer struct {
+	reply bson.Raw
+	err   error
+}
+
+func (s *server) Identify(context.Context) (connect.Identity, error) {
+	return s.identity, s.identifyErr
+}
+
+func (s *server) CompatibilityVersion(context.Context) (string, error) { return s.fcv, nil }
+
+func (s *server) Namespace(_ context.Context, name string) (connect.Namespace, bool, error) {
+	namespace, found := s.namespaces[name]
+	return namespace, found, s.readErr
+}
+
+func (s *server) Index(_ context.Context, collection, name string) (bson.Raw, bool, error) {
+	spec, found := s.indexes[collection+"."+name]
+	return spec, found, s.readErr
+}
+
+func (s *server) Dispatch(_ context.Context, command bson.D) (bson.Raw, error) {
+	raw, err := bson.MarshalExtJSON(command, false, false)
+	if err != nil {
+		return nil, err
+	}
+	s.sent = append(s.sent, string(raw))
+	a := answer{reply: doc(`{"ok": 1}`)}
+	if len(s.answers) != 0 {
+		a, s.answers = s.answers[0], s.answers[1:]
+	}
+	return a.reply, a.err
+}
+
+func doc(text string) bson.Raw {
+	var raw bson.Raw
+	if err := bson.UnmarshalExtJSON([]byte(text), false, &raw); err != nil {
+		panic(err)
+	}
+	return raw
+}
+
+var (
+	uuid       = []byte("0123456789abcdef")
+	other      = []byte("fedcba9876543210")
+	mongo90    = connect.Identity{Version: "9.0.9"}
+	emailKey   = doc(`{"email": 1}`)
+	adultsView = doc(`{"viewOn": "users", "pipeline": [{"$match": {"adult": true}}]}`)
+)
+
+func createUsers() model.Operation {
+	return model.Operation{Op: model.OpCreateCollection, Collection: "users", Body: doc(`{"validator": {"a": {"$exists": true}}}`)}
+}
+
+func createEmail(expect model.Expectation) model.Operation {
+	return model.Operation{Op: model.OpCreateIndex, Collection: "users", Index: "email_1", Body: doc(`{"key": {"email": 1}, "name": "email_1"}`), Expect: expect}
+}
+
+func modifyUsers(body string, expect model.Expectation) model.Operation {
+	return model.Operation{Op: model.OpModifyCollection, Collection: "users", Body: doc(body), Expect: expect}
+}
+
+// execute runs operations on s, and returns the outcome and what the SDK's
+// client makes of it: nil for APPLIED, and otherwise an execution error that
+// carries the reason only when the diagnostic is well formed.
+func execute(ctx context.Context, c *qt.C, s *server, operations ...model.Operation) (*protocol.Execution, error) {
+	c.Helper()
+	for _, operation := range operations {
+		c.Assert(operation.Validate(), qt.IsNil)
+	}
+	result := apply.Execute(ctx, s, operations)
+	return result, provider.CheckExecution(len(operations), result)
+}
+
+// Every operation runs once, in order, as its one typed command; a
+// collection UUID travels in the command.
+func TestExecute_HappyPath(t *testing.T) {
+	tests := []struct {
+		name       string
+		server     server
+		operations []model.Operation
+		sent       []string
+	}{
+		{
+			name:   "a collection and its index, whose UUID is read once the collection exists",
+			server: server{identity: connect.Identity{Version: "8.0.40"}, namespaces: map[string]connect.Namespace{"users": {Type: "collection", UUID: uuid}}},
+			operations: []model.Operation{
+				createUsers(),
+				createEmail(model.Expectation{Fresh: true}),
+			},
+			sent: []string{
+				`{"create":"users","validator":{"a":{"$exists":true}}}`,
+				`{"createIndexes":"users","indexes":[{"key":{"email":1},"name":"email_1"}],"collectionUUID":{"$binary":{"base64":"MDEyMzQ1Njc4OWFiY2RlZg==","subType":"04"}}}`,
+			},
+		},
+		{
+			name:       "an index of a time-series collection the plan created on 8.0, which reports no UUID",
+			server:     server{identity: connect.Identity{Version: "8.0.40"}, namespaces: map[string]connect.Namespace{"users": {Type: "timeseries"}}},
+			operations: []model.Operation{createEmail(model.Expectation{Fresh: true})},
+			sent:       []string{`{"createIndexes":"users","indexes":[{"key":{"email":1},"name":"email_1"}]}`},
+		},
+		{
+			name:       "the constraint level on 9.0 with its feature compatibility version",
+			server:     server{identity: mongo90, fcv: "9.0"},
+			operations: []model.Operation{modifyUsers(`{"validationLevel": "constraint"}`, model.Expectation{UUID: uuid, Server: model.ServerLine})},
+			sent: []string{
+				`{"collMod":"users","validationLevel":"constraint","collectionUUID":{"$binary":{"base64":"MDEyMzQ1Njc4OWFiY2RlZg==","subType":"04"}}}`,
+			},
+		},
+		{
+			name:   "an index changed and dropped once its key pattern is checked",
+			server: server{identity: mongo90, indexes: map[string]bson.Raw{"users.email_1": doc(`{"v": 2, "key": {"email": 1.0}, "name": "email_1"}`)}},
+			operations: []model.Operation{
+				{Op: model.OpModifyIndex, Collection: "users", Index: "email_1", Body: doc(`{"hidden": true}`), Expect: model.Expectation{UUID: uuid, Key: emailKey}},
+				{Op: model.OpDropIndex, Collection: "users", Index: "email_1", Expect: model.Expectation{UUID: uuid, Key: emailKey}},
+			},
+			sent: []string{
+				`{"collMod":"users","index":{"name":"email_1","hidden":true},"collectionUUID":{"$binary":{"base64":"MDEyMzQ1Njc4OWFiY2RlZg==","subType":"04"}}}`,
+				`{"dropIndexes":"users","index":"email_1","collectionUUID":{"$binary":{"base64":"MDEyMzQ1Njc4OWFiY2RlZg==","subType":"04"}}}`,
+			},
+		},
+		{
+			name:   "a view changed and dropped once its definition is checked",
+			server: server{identity: mongo90, namespaces: map[string]connect.Namespace{"adults": {Type: "view", Options: adultsView}}},
+			operations: []model.Operation{
+				{Op: model.OpModifyView, Collection: "adults", Body: doc(`{"viewOn": "users", "pipeline": []}`), Expect: model.Expectation{View: adultsView}},
+				{Op: model.OpDropView, Collection: "adults", Expect: model.Expectation{View: adultsView}},
+			},
+			sent: []string{`{"collMod":"adults","viewOn":"users","pipeline":[]}`, `{"drop":"adults"}`},
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := testcheck.New(t)
+			s := test.server
+
+			result, err := execute(context.Background(), c, &s, test.operations...)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(result.GetOutcome(), qt.Equals, protocol.Execution_APPLIED)
+			c.Assert(int(result.GetAppliedCount()), qt.Equals, len(test.operations))
+			c.Assert(s.sent, qt.DeepEquals, test.sent)
+		})
+	}
+}
+
+// A batch stops at the first operation that must not or did not run, and the
+// outcome says how far it got: NOT_APPLIED or PARTIAL when the operation
+// provably had no effect, UNKNOWN when it was sent and its effect is not
+// known. Nothing is sent after the stop, and nothing is sent twice.
+func TestExecute_FailurePath(t *testing.T) {
+	tests := []struct {
+		name       string
+		server     server
+		operations []model.Operation
+		outcome    protocol.Execution_Outcome
+		applied    uint32
+		reason     string
+		sent       int
+	}{
+		{
+			name:       "a mongos",
+			server:     server{identity: connect.Identity{Version: "8.0.40", Router: true}},
+			operations: []model.Operation{createUsers()},
+			outcome:    protocol.Execution_NOT_APPLIED,
+			reason:     "the session is connected to a mongos; the provider changes no sharded cluster",
+		},
+		{
+			name:       "FerretDB",
+			server:     server{identity: connect.Identity{Version: "7.0.77", FerretDB: true}},
+			operations: []model.Operation{createUsers()},
+			outcome:    protocol.Execution_NOT_APPLIED,
+			reason:     "the server is FerretDB, which implements the MongoDB protocol on another engine; the provider changes MongoDB servers only",
+		},
+		{
+			name:       "Amazon DocumentDB",
+			server:     server{identity: connect.Identity{Version: "5.0.0", Hosted: "Amazon DocumentDB"}},
+			operations: []model.Operation{createUsers()},
+			outcome:    protocol.Execution_NOT_APPLIED,
+			reason:     "the address names Amazon DocumentDB, which implements the MongoDB protocol on another engine; the provider changes MongoDB servers only",
+		},
+		{
+			name:       "a server that cannot be identified",
+			server:     server{identifyErr: errors.New("dial tcp 10.0.0.1:27017: secret detail")},
+			operations: []model.Operation{createUsers()},
+			outcome:    protocol.Execution_NOT_APPLIED,
+			reason:     "the server could not be identified before the first command: the read failed",
+		},
+		{
+			name:   "a 9.0 operation on 8.0, refused before the first command",
+			server: server{identity: connect.Identity{Version: "8.0.40"}, fcv: "8.0"},
+			operations: []model.Operation{
+				modifyUsers(`{"validator": {}}`, model.Expectation{UUID: uuid}),
+				modifyUsers(`{"validationLevel": "constraint"}`, model.Expectation{UUID: uuid, Server: model.ServerLine}),
+			},
+			outcome: protocol.Execution_NOT_APPLIED,
+			reason:  `modifyCollection of collection "users" needs MongoDB 9.0 or later, and the server is 8.0`,
+		},
+		{
+			name:       "a 9.0 server still on feature compatibility version 8.0",
+			server:     server{identity: mongo90, fcv: "8.0"},
+			operations: []model.Operation{modifyUsers(`{"validationLevel": "constraint"}`, model.Expectation{UUID: uuid, Server: model.ServerLine})},
+			outcome:    protocol.Execution_NOT_APPLIED,
+			reason:     `modifyCollection of collection "users" needs feature compatibility version 9.0, and the server's is 8.0`,
+		},
+		{
+			name:   "a collection replaced after the plan read it",
+			server: server{identity: mongo90, answers: []answer{{}, {err: &connect.RefusedError{Code: 361, Name: "CollectionUUIDMismatch"}}}},
+			operations: []model.Operation{
+				modifyUsers(`{"validator": {}}`, model.Expectation{UUID: uuid}),
+				modifyUsers(`{"validationAction": "warn"}`, model.Expectation{UUID: uuid}),
+			},
+			outcome: protocol.Execution_PARTIAL, applied: 1, sent: 2,
+			reason: `modifyCollection of collection "users": the server refused the command (CollectionUUIDMismatch, 361): ` +
+				`the collection was dropped or replaced since the plan read it (CollectionUUIDMismatch); plan again`,
+		},
+		{
+			name:       "a collection that exists already",
+			server:     server{identity: mongo90, answers: []answer{{err: &connect.RefusedError{Code: 48, Name: "NamespaceExists"}}}},
+			operations: []model.Operation{createUsers()},
+			outcome:    protocol.Execution_NOT_APPLIED, sent: 1,
+			reason: `createCollection of collection "users": the server refused the command (NamespaceExists, 48): a collection or view of that name exists`,
+		},
+		{
+			name:       "a command no server was selected for",
+			server:     server{identity: mongo90, answers: []answer{{err: connect.ErrNotSent}}},
+			operations: []model.Operation{createUsers()},
+			outcome:    protocol.Execution_NOT_APPLIED, sent: 1,
+			reason: `createCollection of collection "users": the command was not sent: no MongoDB server was selected`,
+		},
+		{
+			name:   "a command whose effect is unknown ends the batch",
+			server: server{identity: mongo90, namespaces: map[string]connect.Namespace{"users": {Type: "collection", UUID: uuid}}, answers: []answer{{}, {err: connect.ErrOutcome}}},
+			operations: []model.Operation{
+				createUsers(),
+				createEmail(model.Expectation{Fresh: true}),
+				modifyUsers(`{"validationAction": "warn"}`, model.Expectation{UUID: uuid}),
+			},
+			outcome: protocol.Execution_UNKNOWN, applied: 1, sent: 2,
+			reason: `createIndex of index "email_1" on collection "users": the command was sent and its outcome is unknown; inspect the database before going on`,
+		},
+		{
+			name:       "a collection the plan creates, missing when its index is built",
+			server:     server{identity: mongo90},
+			operations: []model.Operation{createUsers(), createEmail(model.Expectation{Fresh: true})},
+			outcome:    protocol.Execution_PARTIAL, applied: 1, sent: 1,
+			reason: `createIndex of index "email_1" on collection "users": the collection the plan creates is not there`,
+		},
+		{
+			name:       "a view where the plan created a collection",
+			server:     server{identity: mongo90, namespaces: map[string]connect.Namespace{"users": {Type: "view"}}},
+			operations: []model.Operation{createEmail(model.Expectation{Fresh: true})},
+			outcome:    protocol.Execution_NOT_APPLIED,
+			reason:     `createIndex of index "email_1" on collection "users": the collection the plan creates is not there`,
+		},
+		{
+			name:       "a collection that cannot be read",
+			server:     server{identity: mongo90, readErr: connect.ErrUnavailable},
+			operations: []model.Operation{createEmail(model.Expectation{Fresh: true})},
+			outcome:    protocol.Execution_NOT_APPLIED,
+			reason:     `createIndex of index "email_1" on collection "users": the collection could not be read: the MongoDB server did not answer`,
+		},
+		{
+			name:       "a view whose definition changed",
+			server:     server{identity: mongo90, namespaces: map[string]connect.Namespace{"adults": {Type: "view", Options: doc(`{"viewOn": "users", "pipeline": []}`)}}},
+			operations: []model.Operation{{Op: model.OpDropView, Collection: "adults", Expect: model.Expectation{View: adultsView}}},
+			outcome:    protocol.Execution_NOT_APPLIED,
+			reason:     `dropView of view "adults": the view's definition changed since the plan read it; plan again`,
+		},
+		{
+			name:       "a view that became a collection",
+			server:     server{identity: mongo90, namespaces: map[string]connect.Namespace{"adults": {Type: "collection", UUID: other}}},
+			operations: []model.Operation{{Op: model.OpDropView, Collection: "adults", Expect: model.Expectation{View: adultsView}}},
+			outcome:    protocol.Execution_NOT_APPLIED,
+			reason:     `dropView of view "adults": the view is not there; the plan read an older state`,
+		},
+		{
+			name:       "an index whose key pattern changed",
+			server:     server{identity: mongo90, indexes: map[string]bson.Raw{"users.email_1": doc(`{"key": {"email": -1}, "name": "email_1"}`)}},
+			operations: []model.Operation{{Op: model.OpDropIndex, Collection: "users", Index: "email_1", Expect: model.Expectation{UUID: uuid, Key: emailKey}}},
+			outcome:    protocol.Execution_NOT_APPLIED,
+			reason:     `dropIndex of index "email_1" on collection "users": the index's key pattern changed since the plan read it; plan again`,
+		},
+		{
+			name:       "an index that is gone",
+			server:     server{identity: mongo90},
+			operations: []model.Operation{{Op: model.OpDropIndex, Collection: "users", Index: "email_1", Expect: model.Expectation{UUID: uuid, Key: emailKey}}},
+			outcome:    protocol.Execution_NOT_APPLIED,
+			reason:     `dropIndex of index "email_1" on collection "users": the index is not there; the plan read an older state`,
+		},
+		{
+			name:       "an index that existed already",
+			server:     server{identity: mongo90, answers: []answer{{reply: doc(`{"numIndexesBefore": 2, "numIndexesAfter": 2, "ok": 1}`)}}},
+			operations: []model.Operation{createEmail(model.Expectation{UUID: uuid})},
+			outcome:    protocol.Execution_NOT_APPLIED, sent: 1,
+			reason: `createIndex of index "email_1" on collection "users": the index already existed, so the command changed nothing; the plan read an older state`,
+		},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := testcheck.New(t)
+			s := test.server
+
+			result, err := execute(context.Background(), c, &s, test.operations...)
+
+			var failed *provider.ExecutionError
+			c.Assert(err, qt.ErrorAs, &failed)
+			c.Assert(failed.Outcome, qt.Equals, test.outcome)
+			c.Assert(failed.Applied, qt.Equals, test.applied)
+			c.Assert(failed.Reason, qt.Equals, test.reason)
+			c.Assert(result.GetOutcome(), qt.Equals, test.outcome)
+			c.Assert(s.sent, qt.HasLen, test.sent)
+		})
+	}
+}
+
+// A canceled call sends nothing more and says the batch stopped before the
+// next operation.
+func TestExecute_Canceled(t *testing.T) {
+	c := testcheck.New(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	s := server{identity: mongo90}
+
+	_, err := execute(ctx, c, &s, createUsers())
+
+	var failed *provider.ExecutionError
+	c.Assert(err, qt.ErrorAs, &failed)
+	c.Assert(failed.Outcome, qt.Equals, protocol.Execution_NOT_APPLIED)
+	c.Assert(failed.Reason, qt.Equals, `the call was canceled before createCollection of collection "users" was sent`)
+	c.Assert(s.sent, qt.HasLen, 0)
+}
+
+// A reason longer than the SDK allows is cut at a character boundary.
+func TestExecute_LongReason(t *testing.T) {
+	c := testcheck.New(t)
+	name := strings.Repeat("é", 120)
+	s := server{identity: mongo90}
+
+	_, err := execute(context.Background(), c, &s, model.Operation{Op: model.OpDropIndex, Collection: name, Index: name, Expect: model.Expectation{UUID: uuid, Key: emailKey}})
+
+	var failed *provider.ExecutionError
+	c.Assert(err, qt.ErrorAs, &failed)
+	c.Assert(len(failed.Reason) <= 512, qt.IsTrue)
+	c.Assert(failed.Reason, qt.Matches, `dropIndex of index "(é)+" on collection "(é)+\.\.\.`)
+}

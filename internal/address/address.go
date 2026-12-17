@@ -50,6 +50,9 @@ type Target struct {
 	Database string
 	// SRV reports a mongodb+srv:// URI.
 	SRV bool
+	// Hosts are the hosts the URI names, or the hosts the SRV record of a
+	// mongodb+srv:// URI names.
+	Hosts []string
 }
 
 // Parse reads uri with the driver's parser. A mongodb+srv:// URI is resolved
@@ -62,16 +65,50 @@ func Parse(uri string) (Target, error) {
 	if err != nil {
 		return Target{}, classify(err)
 	}
-	if parsed.Database == "" {
-		return Target{}, ErrNoDatabase
+	if err := checkDatabase(parsed.Database); err != nil {
+		return Target{}, err
 	}
-	if err := model.ValidateDatabaseName(parsed.Database); err != nil {
-		return Target{}, fmt.Errorf("%w: the URI path is not a database name MongoDB accepts", ErrInvalid)
+	return Target{URI: uri, Database: parsed.Database, SRV: parsed.Scheme == connstring.SchemeMongoDBSRV, Hosts: parsed.Hosts}, nil
+}
+
+// Database returns the database uri targets, as Parse reads it, without
+// resolving anything: the path of a mongodb+srv:// URI is read as the path of
+// a mongodb:// URI with the same user and hosts, and its options, which may
+// need the SRV scheme, are not read. Open still parses the whole URI.
+func Database(uri string) (string, error) {
+	rest, srv := strings.CutPrefix(uri, connstring.SchemeMongoDBSRV+"://")
+	if srv {
+		// The driver ends the user information at the first @ and the hosts
+		// and path at the first ? after it.
+		hosts := strings.Index(rest, "@") + 1
+		if query := strings.Index(rest[hosts:], "?"); query >= 0 {
+			rest = rest[:hosts+query]
+		}
+		uri = connstring.SchemeMongoDB + "://" + rest
+	} else if !strings.HasPrefix(uri, connstring.SchemeMongoDB+"://") {
+		return "", ErrScheme
 	}
-	if model.ProtectedDatabase(parsed.Database) {
-		return Target{}, ErrProtectedDatabase
+	parsed, err := connstring.ParseAndValidate(uri)
+	if err != nil {
+		return "", classify(err)
 	}
-	return Target{URI: uri, Database: parsed.Database, SRV: parsed.Scheme == connstring.SchemeMongoDBSRV}, nil
+	if err := checkDatabase(parsed.Database); err != nil {
+		return "", err
+	}
+	return parsed.Database, nil
+}
+
+func checkDatabase(database string) error {
+	if database == "" {
+		return ErrNoDatabase
+	}
+	if err := model.ValidateDatabaseName(database); err != nil {
+		return fmt.Errorf("%w: the URI path is not a database name MongoDB accepts", ErrInvalid)
+	}
+	if model.ProtectedDatabase(database) {
+		return ErrProtectedDatabase
+	}
+	return nil
 }
 
 // classify maps a parser error to one of this package's errors. The driver's

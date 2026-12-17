@@ -14,13 +14,14 @@ import (
 func TestParse_HappyPath(t *testing.T) {
 	for _, test := range []struct {
 		name, uri, database string
+		hosts               []string
 	}{
-		{"a host and a database", "mongodb://localhost:27017/app", "app"},
-		{"credentials", "mongodb://user:s3cret@localhost/app", "app"},
-		{"credentials checked against another database", "mongodb://user:s3cret@localhost/app?authSource=admin", "app"},
-		{"a replica set", "mongodb://a:27017,b:27017/App_2?replicaSet=rs0&readPreference=secondary", "App_2"},
-		{"a percent-encoded password", "mongodb://user:p%40ss@localhost/app", "app"},
-		{"a database name with a dash", "mongodb://localhost/my-app", "my-app"},
+		{"a host and a database", "mongodb://localhost:27017/app", "app", []string{"localhost:27017"}},
+		{"credentials", "mongodb://user:s3cret@localhost/app", "app", []string{"localhost"}},
+		{"credentials checked against another database", "mongodb://user:s3cret@localhost/app?authSource=admin", "app", []string{"localhost"}},
+		{"a replica set", "mongodb://a:27017,b:27017/App_2?replicaSet=rs0&readPreference=secondary", "App_2", []string{"a:27017", "b:27017"}},
+		{"a percent-encoded password", "mongodb://user:p%40ss@localhost/app", "app", []string{"localhost"}},
+		{"a database name with a dash", "mongodb://localhost/my-app", "my-app", []string{"localhost"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := testcheck.New(t)
@@ -28,7 +29,55 @@ func TestParse_HappyPath(t *testing.T) {
 			target, err := address.Parse(test.uri)
 
 			c.Assert(err, qt.IsNil)
-			c.Assert(target, qt.DeepEquals, address.Target{URI: test.uri, Database: test.database})
+			c.Assert(target, qt.DeepEquals, address.Target{URI: test.uri, Database: test.database, Hosts: test.hosts})
+		})
+	}
+}
+
+// Database reads the path as Parse does and resolves nothing: an SRV
+// address with a host that has no SRV record still names its database, and
+// options that only the SRV scheme takes are not read.
+func TestDatabase_HappyPath(t *testing.T) {
+	for _, test := range []struct {
+		name, uri, database string
+	}{
+		{"a host and a database", "mongodb://localhost:27017/app", "app"},
+		{"credentials and options", "mongodb://user:s3cret@a,b/app?replicaSet=rs0&authSource=admin", "app"},
+		{"an SRV address", "mongodb+srv://user:s3cret@cluster.invalid/app", "app"},
+		{"an SRV address with SRV options", "mongodb+srv://user:s3cret@cluster.invalid/app?srvServiceName=db&srvMaxHosts=2", "app"},
+		{"an SRV address whose password holds a question mark", "mongodb+srv://user:s3?cret@cluster.invalid/app?tls=true", "app"},
+		{"a percent-encoded path", "mongodb+srv://cluster.invalid/my%2Dapp", "my-app"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := testcheck.New(t)
+
+			database, err := address.Database(test.uri)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(database, qt.Equals, test.database)
+		})
+	}
+}
+
+func TestDatabase_FailurePath(t *testing.T) {
+	for _, test := range []struct {
+		name, uri string
+		want      error
+	}{
+		{"another scheme", "postgres://user:s3cret@localhost/app", address.ErrScheme},
+		{"no database", "mongodb+srv://user:s3cret@cluster.invalid/?authSource=app", address.ErrNoDatabase},
+		{"the admin database", "mongodb+srv://user:s3cret@cluster.invalid/admin", address.ErrProtectedDatabase},
+		{"a database name MongoDB refuses", "mongodb://user:s3cret@localhost/a%24b", address.ErrInvalid},
+		{"an invalid option", "mongodb://user:s3cret@localhost/app?tls=maybe", address.ErrInvalid},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := testcheck.New(t)
+
+			database, err := address.Database(test.uri)
+
+			c.Assert(err, qt.ErrorIs, test.want)
+			c.Assert(err.Error(), qt.Not(qt.Contains), "s3cret")
+			c.Assert(database, qt.Equals, "")
 		})
 	}
 }

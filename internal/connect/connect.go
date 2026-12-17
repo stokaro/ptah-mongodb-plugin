@@ -59,6 +59,8 @@ type Conn struct {
 	database *mongo.Database
 	Database string
 	Info     ServerInfo
+	// hosts are the hosts of the address, which identify a hosted service.
+	hosts []string
 }
 
 // Open connects to target, reads the server's version, and returns the
@@ -72,13 +74,16 @@ func Open(ctx context.Context, target address.Target) (*Conn, error) {
 	if opts.AppName == nil {
 		opts.SetAppName(AppName)
 	}
+	// The driver resends a command an overloaded server refused; Dispatch
+	// promises a command is sent once.
+	opts.SetMaxAdaptiveRetries(0)
 	client, err := mongo.Connect(opts)
 	if err != nil {
 		return nil, address.ErrInvalid
 	}
 	ctx, cancel := context.WithTimeout(ctx, openTimeout)
 	defer cancel()
-	conn := &Conn{client: client, Database: target.Database,
+	conn := &Conn{client: client, Database: target.Database, hosts: target.Hosts,
 		database: client.Database(target.Database, options.Database().SetReadPreference(readpref.Primary()))}
 	if conn.Info, err = readServerInfo(ctx, client); err != nil {
 		_ = client.Disconnect(context.WithoutCancel(ctx))
