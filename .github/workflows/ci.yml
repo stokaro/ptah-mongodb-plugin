@@ -1,0 +1,198 @@
+name: Provider checks
+on:
+  push:
+    branches: [master]
+  pull_request:
+  # The nightly run shows a change of the host's lint contract, or of a
+  # MongoDB image tag, even when the provider is unchanged.
+  schedule:
+    - cron: "37 3 * * *"
+  workflow_dispatch:
+permissions:
+  contents: read
+# A pull request's push supersedes its earlier run, so that run is canceled.
+# A push to master, the nightly run and a manual run each get a group of their
+# own, so none of them cancels another.
+concurrency:
+  group: provider-checks-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    env:
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go mod tidy -diff
+      - run: sh scripts/check-module-boundaries.sh
+      - run: go test -race ./...
+      - run: go vet -tags integration ./...
+      # The subprocess tests that need no server.
+      - run: go test -race -tags integration ./integration -run 'OfflineSubprocess' -count=1
+      - run: CGO_ENABLED=0 go build -o bin/ptah-plugin-mongodb ./cmd/ptah-plugin-mongodb
+  # The host's lint contract: qtlint, nolintguard and golangci-lint over both
+  # build contours, and the declarative-test baseline. A file behind the
+  # integration tag is outside the default build, so only the second run of
+  # each linter reads the live tests. The golangci-lint version is the one
+  # Ptah's own lint job pins; the other tools are pinned in go.mod.
+  lint:
+    runs-on: ubuntu-latest
+    env:
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: qtlint
+        run: make lint-qtlint
+      - name: nolintguard
+        run: make lint-nolintguard
+      - name: Test style baseline
+        run: make lint-teststyle
+      - name: Lint
+        uses: golangci/golangci-lint-action@v9
+        with:
+          args: --timeout=30m
+          version: v2.15.0
+      - name: Lint (integration contour)
+        uses: golangci/golangci-lint-action@v9
+        with:
+          args: --timeout=30m --build-tags=integration
+          version: v2.15.0
+  # .golangci.yml keeps the host's lint contract, which
+  # internal/cmd/lintcontract compares. The release leg reads the newest Ptah
+  # release this provider runs on and blocks. The master leg reads Ptah's
+  # master to show a change of the host's contract early; it does not block,
+  # because the provider follows a host change in a change of its own. A ref
+  # leg reads the host branch .github/host-ref names, when a draft names one.
+  lint-contract:
+    name: lint contract (${{ matrix.host }})
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.host == 'master' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [release, master, ref]
+    env:
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Resolve the host
+        id: host
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOST: ${{ matrix.host }}
+        run: scripts/resolve-host.sh "$HOST"
+      - name: Check out the host's lint configuration
+        if: steps.host.outputs.skip != 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: stokaro/ptah
+          ref: ${{ steps.host.outputs.ref }}
+          path: .host-contract
+          sparse-checkout: .golangci.yml
+          sparse-checkout-cone-mode: false
+      - name: Compare with the host's lint contract
+        if: steps.host.outputs.skip != 'true'
+        run: go run ./internal/cmd/lintcontract -host .host-contract/.golangci.yml
+  windows-unit:
+    runs-on: windows-latest
+    env:
+      GOWORK: 'off'
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: go test ./...
+  # The live tests against a standalone server of each release line the
+  # provider declares (internal/backend.Description). Each test takes a
+  # database of its own and drops it when it ends. A live test never skips:
+  # without PTAH_MONGODB_TEST_URI it fails, and scripts/run-live-tests.sh
+  # fails a run in which any test skipped.
+  live-standalone:
+    name: live (mongo:${{ matrix.line }}, standalone)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        line: ['8.0', '9.0']
+    # The standalone server enforces authentication, so the privilege tests
+    # see refusals; the replica-set legs run without it and see none.
+    env:
+      GOWORK: 'off'
+      PTAH_MONGODB_TEST_URI: mongodb://root:ptah-ci-root@127.0.0.1:27017/?authSource=admin
+      PTAH_MONGODB_TEST_LINE: ${{ matrix.line }}
+      PTAH_MONGODB_TEST_TOPOLOGY: standalone
+      PTAH_MONGODB_TEST_AUTH: enforced
+    services:
+      mongodb:
+        image: mongo:${{ matrix.line }}
+        env:
+          MONGO_INITDB_ROOT_USERNAME: root
+          MONGO_INITDB_ROOT_PASSWORD: ptah-ci-root
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping: 1}).ok'"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - run: sh scripts/run-live-tests.sh
+  # The same tests against a single-node replica set of each line. A service
+  # container cannot be given a command, and mongod takes its replica set
+  # name only from its command line or a configuration file, so this job
+  # starts the server itself and initiates the set with the address the tests
+  # connect to.
+  live-replica-set:
+    name: live (mongo:${{ matrix.line }}, replica set)
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        line: ['8.0', '9.0']
+    env:
+      GOWORK: 'off'
+      PTAH_MONGODB_TEST_URI: mongodb://127.0.0.1:27017/?replicaSet=rs0
+      PTAH_MONGODB_TEST_LINE: ${{ matrix.line }}
+      PTAH_MONGODB_TEST_TOPOLOGY: replicaset
+      PTAH_MONGODB_TEST_AUTH: none
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Start a single-node replica set
+        env:
+          IMAGE: mongo:${{ matrix.line }}
+        run: |
+          set -euo pipefail
+          docker run -d --name mongodb -p 27017:27017 "$IMAGE" mongod --replSet rs0 --bind_ip_all
+          for _ in $(seq 60); do
+            if docker exec mongodb mongosh --quiet --eval 'db.runCommand({ping: 1}).ok' >/dev/null 2>&1; then
+              break
+            fi
+            sleep 2
+          done
+          docker exec mongodb mongosh --quiet --eval 'rs.initiate({_id: "rs0", members: [{_id: 0, host: "127.0.0.1:27017"}]})'
+          for _ in $(seq 60); do
+            if [ "$(docker exec mongodb mongosh --quiet --eval 'db.hello().isWritablePrimary')" = true ]; then
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "the replica set elected no primary" >&2
+          exit 1
+      - run: sh scripts/run-live-tests.sh
