@@ -1,0 +1,123 @@
+package model
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"maps"
+	"sync"
+
+	"google.golang.org/protobuf/proto"
+	"ptah.run/provider-sdk/modeljson"
+	protocol "ptah.run/provider-sdk/protocol/experimental"
+
+	"github.com/stokaro/ptah-mongodb-plugin/internal/codec"
+)
+
+// ProjectionFormat returns the canonical format of a kind's comparison
+// projection. The version names the projection rules: a change to what the
+// projection normalizes is a new version.
+func ProjectionFormat(kind string) string {
+	return kind + "/projection-v1"
+}
+
+// ObjectKinds are the object kinds, in the order the description lists them.
+var ObjectKinds = []string{KindCollection, KindView, KindIndex}
+
+// ValueModels returns the value models of the engine: a desired and an
+// observed model of each object kind, and the change model of each.
+func ValueModels() []*protocol.ValueModel {
+	models := make([]*protocol.ValueModel, 0, len(builtModels()))
+	for _, model := range builtModels() {
+		models = append(models, proto.CloneOf(model))
+	}
+	return models
+}
+
+var builtModels = sync.OnceValue(func() []*protocol.ValueModel {
+	var models []*protocol.ValueModel
+	for _, kind := range ObjectKinds {
+		models = append(models,
+			valueModel(kind, protocol.ValueInput_DESIRED),
+			valueModel(kind, protocol.ValueInput_OBSERVED))
+	}
+	for _, kind := range ObjectKinds {
+		models = append(models, valueModel(ChangeKind(kind), protocol.ValueInput_CHANGE))
+	}
+	return models
+})
+
+// Model returns the value model of kind and representation, or nil.
+func Model(kind string, representation protocol.ValueInput_Representation) *protocol.ValueModel {
+	for _, model := range builtModels() {
+		if model.GetKind() == kind && model.GetRepresentation() == representation {
+			return proto.CloneOf(model)
+		}
+	}
+	return nil
+}
+
+var displayNames = map[string]string{KindCollection: "MongoDB collection", KindView: "MongoDB view", KindIndex: "MongoDB index"}
+
+var definitions = map[string]map[string]any{
+	KindCollection: {
+		"reference": "engine mongodb, database, and the collection name; no path",
+		"payload": map[string]string{
+			"options": "the options document as createCollection takes it and listCollections reports it: validator, validationLevel, " +
+				"validationAction, collation, changeStreamPreAndPostImages, capped, size, max, clusteredIndex, timeseries, expireAfterSeconds, " +
+				"storageEngine and indexOptionDefaults",
+			"observed": "observed values only: the listCollections type, the collection UUID as observed identity, and the readOnly flag",
+		},
+	},
+	KindView: {
+		"reference": "engine mongodb, database, and the view name; no path",
+		"payload":   map[string]string{"options": "viewOn, the pipeline, and an optional collation, as createView takes them"},
+	},
+	KindIndex: {
+		"reference": "engine mongodb, database, the collection as the only path component, and the index name",
+		"payload": map[string]string{
+			"spec": "the index specification as createIndexes takes it and listIndexes reports it; a declaration leaves out v, " +
+				"and its name, when present, equals the reference's",
+		},
+	},
+}
+
+func valueModel(kind string, representation protocol.ValueInput_Representation) *protocol.ValueModel {
+	definition := map[string]any{
+		"kind":           kind,
+		"representation": representation.String(),
+		"schemaVersion":  SchemaVersion,
+		"encoding":       "one BSON document; documents a person reads or writes are canonical Extended JSON v2",
+	}
+	format := ProjectionFormat(kind)
+	switch representation {
+	case protocol.ValueInput_CHANGE:
+		definition["payload"] = map[string]string{
+			"action": "create, drop or modify; replace for an index",
+			"before": "the observed value's payload document; absent on create",
+			"after":  "the desired value's payload document; absent on drop",
+			"fields": "the projection fields that differ; absent on create and drop",
+		}
+	default:
+		maps.Copy(definition, definitions[kind])
+		definition["projection"] = format
+	}
+	raw, err := json.Marshal(definition)
+	if err != nil {
+		panic(fmt.Sprintf("model: definition of %s: %v", kind, err))
+	}
+	canonical, err := modeljson.Canonical(raw)
+	if err != nil {
+		panic(fmt.Sprintf("model: definition of %s: %v", kind, err))
+	}
+	sum := sha256.Sum256(canonical)
+	model := &protocol.ValueModel{
+		Kind: kind, Representation: representation, SchemaVersion: SchemaVersion, Encoding: codec.PayloadEncoding,
+		DefinitionJson: canonical, DefinitionSha256: hex.EncodeToString(sum[:]), CanonicalFormat: format,
+	}
+	if representation != protocol.ValueInput_CHANGE {
+		model.DisplayName = displayNames[kind]
+	}
+	return model
+}
