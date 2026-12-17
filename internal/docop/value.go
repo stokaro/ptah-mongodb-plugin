@@ -40,9 +40,10 @@ var definition = map[string]any{
 		"collection": "the collection the operation works on; never a system, encryption or provider storage collection",
 		"preconditions": "collectionUUID, a UUID the collection must have; minServerVersion and minFeatureCompatibilityVersion, " +
 			"the oldest server release and feature compatibility version the operation runs on",
-		"insert":   "documents, from 1 to 10000 documents inserted in order; bypassDocumentValidation",
-		"update":   "filter; update, a document of update operators or a pipeline of $addFields, $set, $project, $unset, $replaceRoot and $replaceWith; multi; bypassDocumentValidation",
-		"delete":   "filter; multi",
+		"insert": "documents, from 1 to 10000 documents inserted in order; bypassDocumentValidation",
+		"update": "filter; update, a document of update operators or a pipeline of $addFields, $set, $project, $unset, $replaceRoot and $replaceWith; " +
+			"multi, with expectedAtMost, the most documents the filter may match; maxTime, the time limit of each command; bypassDocumentValidation",
+		"delete":   "filter; multi, with expectedAtMost; maxTime",
 		"assert":   "filter; count, the number of documents it matches, or expect, exists or absent",
 		"backfill": "filter; update; batchSize, from 1 to 10000; timeBudget; converges; bypassDocumentValidation",
 		"refused":  "JavaScript values, $where, $function, $accumulator, $out and $merge anywhere",

@@ -134,13 +134,14 @@ result:
       {"_id": "team", "seats": {"$numberInt": "10"}}
     ]},
     {"op": "update", "collection": "users", "filter": {"plan": {"$exists": false}},
-      "update": {"$set": {"plan": "free"}}, "multi": true},
+      "update": {"$set": {"plan": "free"}}, "multi": true, "expectedAtMost": {"$numberLong": "5000"}},
     {"op": "backfill", "collection": "users", "minServerVersion": "8.0",
       "filter": {"emailLower": {"$exists": false}},
       "update": [{"$set": {"emailLower": {"$toLower": "$email"}}}],
       "batchSize": {"$numberInt": "1000"}, "timeBudget": "10m", "converges": true},
     {"op": "delete", "collection": "sessions",
-      "filter": {"expiresAt": {"$lt": {"$date": {"$numberLong": "1767225600000"}}}}, "multi": true},
+      "filter": {"expiresAt": {"$lt": {"$date": {"$numberLong": "1767225600000"}}}}, "multi": true,
+      "expectedAtMost": {"$numberLong": "100000"}, "maxTime": "2m"},
     {"op": "assert", "collection": "plans", "filter": {}, "count": {"$numberLong": "2"}}
   ]
 }

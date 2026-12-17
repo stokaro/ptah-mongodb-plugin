@@ -30,14 +30,14 @@ var (
 	plansUp = migrationFile(
 		`{"op": "assert", "collection": "users", "filter": {"status": "legacy"}, "expect": "absent"}`,
 		`{"op": "insert", "collection": "plans", "documents": [{"_id": "free", "seats": {"$numberInt": "1"}}, {"_id": "team", "seats": {"$numberInt": "10"}}]}`,
-		`{"op": "update", "collection": "users", "filter": {"plan": {"$exists": false}}, "update": {"$set": {"plan": "free"}}, "multi": true}`,
+		`{"op": "update", "collection": "users", "filter": {"plan": {"$exists": false}}, "update": {"$set": {"plan": "free"}}, "multi": true, "expectedAtMost": {"$numberLong": "100"}}`,
 		`{"op": "backfill", "collection": "users", "filter": {"emailLower": {"$exists": false}}, "update": [{"$set": {"emailLower": {"$toLower": "$email"}}}], `+
 			`"batchSize": {"$numberInt": "2"}, "converges": true}`,
 		`{"op": "assert", "collection": "plans", "filter": {}, "count": {"$numberLong": "2"}}`,
 	)
 	plansDown = migrationFile(
-		`{"op": "update", "collection": "users", "filter": {}, "update": {"$unset": {"plan": "", "emailLower": ""}}, "multi": true}`,
-		`{"op": "delete", "collection": "plans", "filter": {}, "multi": true}`,
+		`{"op": "update", "collection": "users", "filter": {}, "update": {"$unset": {"plan": "", "emailLower": ""}}, "multi": true, "expectedAtMost": {"$numberLong": "100"}}`,
+		`{"op": "delete", "collection": "plans", "filter": {}, "multi": true, "expectedAtMost": {"$numberLong": "10"}}`,
 	)
 )
 
@@ -297,7 +297,7 @@ var backfillUp = migrationFile(
 
 // backfillDown undoes backfillUp.
 var backfillDown = migrationFile(
-	`{"op": "update", "collection": "items", "filter": {}, "update": {"$unset": {"done": ""}}, "multi": true}`,
+	`{"op": "update", "collection": "items", "filter": {}, "update": {"$unset": {"done": ""}}, "multi": true, "expectedAtMost": {"$numberLong": "100"}}`,
 )
 
 // lockHolder is the lock a migration took, as ptah.locks holds it.
@@ -413,7 +413,7 @@ func TestHostMigrationsUnknownOutcome(t *testing.T) {
 	server.must(c, database, bson.D{{Key: "insert", Value: "items"}, {Key: "documents", Value: docs}})
 	h := newCLI(c)
 	h.writeMigration(c, "migrations", "retype", migrationFile(
-		`{"op": "update", "collection": "items", "filter": {}, "update": {"$set": {"x": {"$numberInt": "5"}}}, "multi": true}`,
+		`{"op": "update", "collection": "items", "filter": {}, "update": {"$set": {"x": {"$numberInt": "5"}}}, "multi": true, "expectedAtMost": {"$numberLong": "100"}}`,
 	), migrationFile(`{"op": "assert", "collection": "items", "filter": {}, "expect": "exists"}`))
 
 	up := h.run(c, h.migrations("up", address, "migrations", "--allow-destructive")...)

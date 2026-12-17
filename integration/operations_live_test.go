@@ -3,11 +3,14 @@
 package integration_test
 
 import (
+	"context"
 	"encoding/base64"
 	"testing"
+	"time"
 
 	qt "github.com/frankban/quicktest"
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"go.mongodb.org/mongo-driver/v2/mongo"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 	"ptah.run/provider-sdk/provider"
 
@@ -35,10 +38,10 @@ func TestDocumentOperations_HappyPath(t *testing.T) {
 		`{"op": "insert", "collection": "users", "documents": [{"_id": {"$numberInt": "1"}, "name": "ann"}, {"_id": {"$numberInt": "2"}, "name": "bob"}, {"_id": {"$numberInt": "3"}, "name": "cid"}]}`,
 		`{"op": "assert", "collection": "users", "collectionUUID": ` + uuid + `, "minServerVersion": "8.0", "minFeatureCompatibilityVersion": "8.0", "filter": {}, "count": {"$numberLong": "3"}}`,
 		`{"op": "update", "collection": "users", "filter": {"_id": {"$numberInt": "1"}}, "update": {"$set": {"plan": "team"}}}`,
-		`{"op": "update", "collection": "users", "filter": {"plan": {"$exists": false}}, "update": [{"$set": {"plan": "free", "upper": {"$toUpper": "$name"}}}], "multi": true}`,
+		`{"op": "update", "collection": "users", "filter": {"plan": {"$exists": false}}, "update": [{"$set": {"plan": "free", "upper": {"$toUpper": "$name"}}}], "multi": true, "expectedAtMost": {"$numberLong": "2"}}`,
 		`{"op": "assert", "collection": "users", "filter": {"plan": "free"}, "expect": "exists"}`,
 		`{"op": "delete", "collection": "users", "filter": {"plan": "free"}}`,
-		`{"op": "delete", "collection": "users", "filter": {"name": {"$in": ["zed"]}}, "multi": true}`,
+		`{"op": "delete", "collection": "users", "filter": {"name": {"$in": ["zed"]}}, "multi": true, "expectedAtMost": {"$numberLong": "1"}, "maxTime": "30s"}`,
 		`{"op": "assert", "collection": "users", "filter": {"name": "bob"}, "expect": "absent"}`,
 	} {
 		got := executed(c, client, session, unit(c, client, text))
@@ -88,8 +91,12 @@ func TestDocumentOperations_FailurePath(t *testing.T) {
 		{"a duplicate key in an insert of one document", `{"op": "insert", "collection": "users", "documents": [{"_id": {"$numberInt": "1"}}]}`, `the server refused the write, and nothing changed: a document repeats a unique key`},
 		{"a duplicate key at an insert's first document", `{"op": "insert", "collection": "users", "documents": [{"_id": {"$numberInt": "2"}}, {"_id": {"$numberInt": "3"}}]}`, `the server refused the write, and nothing changed: a document repeats a unique key`},
 		{"a validation failure of a single update", `{"op": "update", "collection": "strict", "filter": {}, "update": {"$set": {"n": {"$numberInt": "50"}}}}`, `the server refused the write, and nothing changed: a document failed the collection's validation`},
-		{"a filter the server refuses in a multi update", `{"op": "update", "collection": "users", "filter": {"$bogus": {"$numberInt": "1"}}, "update": {"$set": {"a": true}}, "multi": true}`, `the server refused the filter: the MongoDB server refused the read`},
-		{"an update operator the server does not know", `{"op": "update", "collection": "users", "filter": {}, "update": {"$sett": {"a": true}}, "multi": true}`, `the server refused the write, and nothing changed: the MongoDB server refused the write`},
+		{"a filter the server refuses in a multi update", `{"op": "update", "collection": "users", "filter": {"$bogus": {"$numberInt": "1"}}, "update": {"$set": {"a": true}}, "multi": true, "expectedAtMost": {"$numberLong": "5"}}`, `the server refused the filter: the MongoDB server refused the read`},
+		{"an update operator the server does not know", `{"op": "update", "collection": "users", "filter": {}, "update": {"$sett": {"a": true}}, "multi": true, "expectedAtMost": {"$numberLong": "5"}}`, `the server refused the write, and nothing changed: the MongoDB server refused the write`},
+		{"more documents than an update's bound", `{"op": "update", "collection": "users", "filter": {}, "update": {"$set": {"a": true}}, "multi": true, "expectedAtMost": {"$numberLong": "1"}}`,
+			`the filter matches more documents than the unit's expectedAtMost \(1\); nothing was written`},
+		{"more documents than a delete's bound", `{"op": "delete", "collection": "users", "filter": {"_id": {"$gte": {"$numberInt": "1"}}}, "multi": true, "expectedAtMost": {"$numberLong": "1"}}`,
+			`the filter matches more documents than the unit's expectedAtMost \(1\); nothing was written`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -140,7 +147,7 @@ func TestDocumentOperations_Unknown(t *testing.T) {
 	server.insertNumbered(c, database, "bounded", 50)
 	client := startMigrationProvider(c)
 	session := openSession(c, client, address)
-	update := unit(c, client, `{"op": "update", "collection": "bounded", "filter": {}, "update": {"$inc": {"n": {"$numberInt": "25"}}}, "multi": true}`)
+	update := unit(c, client, `{"op": "update", "collection": "bounded", "filter": {}, "update": {"$inc": {"n": {"$numberInt": "25"}}}, "multi": true, "expectedAtMost": {"$numberLong": "50"}}`)
 
 	first := executed(c, client, session, update)
 
@@ -213,4 +220,99 @@ func TestDocumentOperations_RefusedInTransaction(t *testing.T) {
 	c.Assert(failed.Reason, qt.Equals, "the provider runs every unit outside a transaction; its migration format places each unit OUTSIDE")
 	c.Assert(server.documents(c, database, "users"), qt.HasLen, 0)
 	c.Assert(finish(c, client, session, protocol.FinishTransactionRequest_ROLLBACK).GetOutcome(), qt.Equals, protocol.TransactionResult_ROLLED_BACK)
+}
+
+// costly is an expression the server evaluates for each document, at a cost
+// of an array of about 200000 numbers, so that a command over a few hundred
+// documents runs for hundreds of milliseconds. It reads the document's n, so
+// the server cannot evaluate it once for every document.
+const costly = `{"$size": {"$range": [{"$numberInt": "0"}, {"$add": [{"$numberInt": "200000"}, "$n"]}]}}`
+
+// A count or a write that runs out of the unit's maxTime stops. A count
+// stops before the write, so nothing changed; a write of many documents the
+// server stopped may have changed some, so its record stays.
+func TestDocumentOperations_TimeLimit(t *testing.T) {
+	c := testcheck.New(t)
+	server := liveServer(c)
+	database, address := server.freshDatabase(c)
+	server.must(c, database, bson.D{{Key: "create", Value: "slow"}})
+	server.insertNumbered(c, database, "slow", 400)
+	client := startMigrationProvider(c)
+	session := openSession(c, client, address)
+	deletion := unit(c, client, `{"op": "delete", "collection": "slow", "filter": {"$expr": {"$gt": [`+costly+`, {"$numberInt": "0"}]}}, `+
+		`"multi": true, "expectedAtMost": {"$numberLong": "1000"}, "maxTime": "100ms"}`)
+	update := unit(c, client, `{"op": "update", "collection": "slow", "filter": {}, "update": [{"$set": {"size": `+costly+`}}], `+
+		`"multi": true, "expectedAtMost": {"$numberLong": "1000"}, "maxTime": "100ms"}`)
+
+	counted := executed(c, client, session, deletion)
+
+	c.Assert(counted, qt.DeepEquals, reported{Outcome: protocol.Execution_NOT_APPLIED, Reason: "the count before the write reached the unit's maxTime; nothing was written"})
+	c.Assert(server.count(c, database, "slow", bson.D{}), qt.Equals, int64(400))
+	c.Assert(server.count(c, database, model.CheckpointCollection, bson.D{}), qt.Equals, int64(0))
+
+	written := executed(c, client, session, update)
+
+	c.Assert(written, qt.DeepEquals, reported{Outcome: protocol.Execution_UNKNOWN, Reason: "the write has no confirmed outcome: the server stopped a write of " +
+		"several documents part of the way: the command reached the unit's maxTime; its record stays in ptah.checkpoints, and a rerun is refused until " +
+		"an operator checks what it changed and deletes the record"})
+	c.Assert(server.count(c, database, "slow", bson.D{{Key: "size", Value: bson.D{{Key: "$exists", Value: true}}}}), qt.Not(qt.Equals), int64(400))
+	c.Assert(server.count(c, database, model.CheckpointCollection, bson.D{{Key: "op", Value: "update"}}), qt.Equals, int64(1))
+}
+
+// The count before a write of many documents does not stop a concurrent
+// writer. Documents inserted while the update runs match its filter too, and
+// the outcome says that the write matched more than the unit's bound.
+func TestDocumentOperations_BoundOutgrown(t *testing.T) {
+	c := testcheck.New(t)
+	server := liveServer(c)
+	database, address := server.freshDatabase(c)
+	server.must(c, database, bson.D{{Key: "create", Value: "grow"}})
+	server.insertNumbered(c, database, "grow", 300)
+	client := startMigrationProvider(c)
+	session := openSession(c, client, address)
+	update := unit(c, client, `{"op": "update", "collection": "grow", "filter": {}, "update": [{"$set": {"size": `+costly+`}}], `+
+		`"multi": true, "expectedAtMost": {"$numberLong": "300"}}`)
+	inserted := make(chan error, 1)
+	go func() { inserted <- server.insertDuringUpdate(c.Context(), database, "grow", 1000, 20) }()
+
+	result, err := execute(c.Context(), client, session, update)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(<-inserted, qt.IsNil)
+	c.Assert(result.GetMessage(), qt.Equals, "matched 320 documents and modified 320, more than the unit's expectedAtMost (300): "+
+		"documents came to match the filter between the count and the write; the count does not stop concurrent writers")
+	c.Assert(server.count(c, database, "grow", bson.D{{Key: "size", Value: bson.D{{Key: "$exists", Value: true}}}}), qt.Equals, int64(320))
+}
+
+// insertDuringUpdate waits until the server runs an update of collection,
+// then inserts n documents {_id: i, n: i} for i from first, which a scan of
+// the collection reaches after the documents before them.
+func (s server) insertDuringUpdate(ctx context.Context, database, collection string, first, n int) error {
+	ctx, cancel := context.WithTimeout(ctx, time.Minute)
+	defer cancel()
+	running := mongo.Pipeline{{{Key: "$currentOp", Value: bson.D{}}}, {{Key: "$match", Value: bson.D{{Key: "ns", Value: database + "." + collection}, {Key: "op", Value: "update"}}}}}
+	for {
+		cursor, err := s.client.Database("admin").Aggregate(ctx, running)
+		if err != nil {
+			return err
+		}
+		found := cursor.Next(ctx)
+		if err := cursor.Close(ctx); err != nil {
+			return err
+		}
+		if found {
+			break
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(5 * time.Millisecond):
+		}
+	}
+	docs := make([]any, 0, n)
+	for i := first; i < first+n; i++ {
+		docs = append(docs, bson.D{{Key: "_id", Value: int32(i)}, {Key: "n", Value: int32(i)}}) // #nosec G115 -- a few documents
+	}
+	_, err := s.client.Database(database).Collection(collection).InsertMany(ctx, docs)
+	return err
 }

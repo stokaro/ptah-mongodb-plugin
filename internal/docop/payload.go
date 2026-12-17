@@ -13,8 +13,8 @@ import (
 
 // Document returns the operation as the document a migration file writes
 // and a unit's payload carries: the fields in a fixed order, a flag only
-// when it is true, a count as a 64-bit integer, and a time budget in the form
-// time.Duration prints. Two spellings of one operation give one document.
+// when it is true, a count or a bound as a 64-bit integer, and a time budget
+// or a time limit in the form time.Duration prints. Two spellings of one operation give one document.
 func (o Operation) Document() bson.D {
 	doc := bson.D{{Key: "op", Value: string(o.Op)}, {Key: "collection", Value: o.Collection}}
 	if o.CollectionUUID != nil {
@@ -50,6 +50,13 @@ func (o Operation) field(key string) (any, bool) {
 		return o.Update, true
 	case "multi":
 		return true, o.Multi
+	case "expectedAtMost":
+		if o.ExpectedAtMost == nil {
+			return nil, false
+		}
+		return *o.ExpectedAtMost, true
+	case "maxTime":
+		return o.MaxTime.String(), o.MaxTime != 0
 	case "count":
 		if o.Count == nil {
 			return nil, false

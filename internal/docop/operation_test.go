@@ -46,17 +46,23 @@ func TestParse_HappyPath(t *testing.T) {
 		text: `{"collection": "users", "op": "insert", "documents": [{"_id": {"$numberInt": "1"}}, {"_id": {"$numberInt": "2"}}]}`,
 		want: `{"op":"insert","collection":"users","documents":[{"_id":{"$numberInt":"1"}},{"_id":{"$numberInt":"2"}}]}`,
 	}, {
-		name: "update with operators, multi and a visible bypass",
-		text: `{"op": "update", "collection": "users", "filter": {"status": "new"}, "update": {"$set": {"status": "active"}}, "multi": true, "bypassDocumentValidation": true}`,
-		want: `{"op":"update","collection":"users","filter":{"status":"new"},"update":{"$set":{"status":"active"}},"multi":true,"bypassDocumentValidation":true}`,
+		name: "update with operators, multi, its bound, a time limit and a visible bypass",
+		text: `{"op": "update", "collection": "users", "filter": {"status": "new"}, "update": {"$set": {"status": "active"}}, "multi": true, "bypassDocumentValidation": true,
+			"maxTime": "1m30s", "expectedAtMost": {"$numberInt": "500"}}`,
+		want: `{"op":"update","collection":"users","filter":{"status":"new"},"update":{"$set":{"status":"active"}},"multi":true,` +
+			`"expectedAtMost":{"$numberLong":"500"},"maxTime":"1m30s","bypassDocumentValidation":true}`,
 	}, {
 		name: "update with a pipeline and a false flag",
 		text: `{"op": "update", "collection": "users", "filter": {}, "update": [{"$set": {"n": {"$add": ["$n", {"$numberInt": "1"}]}}}], "multi": false}`,
 		want: `{"op":"update","collection":"users","filter":{},"update":[{"$set":{"n":{"$add":["$n",{"$numberInt":"1"}]}}}]}`,
 	}, {
 		name: "delete",
-		text: `{"op": "delete", "collection": "users", "filter": {"status": "gone"}, "multi": true}`,
-		want: `{"op":"delete","collection":"users","filter":{"status":"gone"},"multi":true}`,
+		text: `{"op": "delete", "collection": "users", "filter": {"status": "gone"}, "multi": true, "expectedAtMost": {"$numberLong": "20"}}`,
+		want: `{"op":"delete","collection":"users","filter":{"status":"gone"},"multi":true,"expectedAtMost":{"$numberLong":"20"}}`,
+	}, {
+		name: "delete of one document with a time limit",
+		text: `{"op": "delete", "collection": "users", "filter": {"_id": "a"}, "maxTime": "250ms"}`,
+		want: `{"op":"delete","collection":"users","filter":{"_id":"a"},"maxTime":"250ms"}`,
 	}, {
 		name: "assert a count written as an int32",
 		text: `{"op": "assert", "collection": "users", "filter": {}, "count": {"$numberInt": "3"}}`,
@@ -127,6 +133,21 @@ func TestParse_FailurePath(t *testing.T) {
 			`.*an operation does not write elsewhere: \$out and \$merge are refused`},
 		{"$accumulator nested in a stage", `{"op": "update", "collection": "users", "filter": {}, "update": [{"$set": {"a": {"$accumulator": {}}}}]}`, `.*\$where, \$function and \$accumulator are refused`},
 		{"multi not a boolean", `{"op": "delete", "collection": "users", "filter": {}, "multi": {"$numberInt": "1"}}`, `.*multi is true or false`},
+		{"an update of many documents without a bound", `{"op": "update", "collection": "users", "filter": {}, "update": {"$set": {"a": true}}, "multi": true}`,
+			`.*an update of many documents \(multi\) states expectedAtMost, the most documents its filter may match`},
+		{"a delete of many documents without a bound", `{"op": "delete", "collection": "users", "filter": {}, "multi": true}`,
+			`.*a delete of many documents \(multi\) states expectedAtMost, the most documents its filter may match`},
+		{"a bound on a write of one document", `{"op": "delete", "collection": "users", "filter": {}, "expectedAtMost": {"$numberInt": "1"}}`,
+			`.*expectedAtMost bounds a write of many documents \(multi\); a write of one document needs none`},
+		{"a bound of zero", `{"op": "delete", "collection": "users", "filter": {}, "multi": true, "expectedAtMost": {"$numberInt": "0"}}`,
+			`.*expectedAtMost is a whole number of documents from 1, written as \$numberInt or \$numberLong`},
+		{"a bound that is a double", `{"op": "delete", "collection": "users", "filter": {}, "multi": true, "expectedAtMost": {"$numberDouble": "5.0"}}`,
+			`.*expectedAtMost is a whole number of documents from 1.*`},
+		{"a time limit in microseconds", `{"op": "delete", "collection": "users", "filter": {}, "maxTime": "1500us"}`, `.*maxTime is a duration such as "30s", in whole milliseconds, from 1ms to 24h0m0s`},
+		{"a time limit of zero", `{"op": "delete", "collection": "users", "filter": {}, "maxTime": "0s"}`, `.*maxTime is a duration such as "30s".*`},
+		{"a time limit above the bound", `{"op": "update", "collection": "users", "filter": {}, "update": {"$set": {"a": true}}, "maxTime": "25h"}`, `.*maxTime is a duration such as "30s".*`},
+		{"a time limit that is a number", `{"op": "delete", "collection": "users", "filter": {}, "maxTime": {"$numberInt": "30"}}`, `.*maxTime is a duration such as "30s".*`},
+		{"a time limit on an insert", `{"op": "insert", "collection": "users", "documents": [{}], "maxTime": "30s"}`, `.*an insert holds a field it does not take`},
 		{"a bypass not a boolean", `{"op": "insert", "collection": "users", "documents": [{}], "bypassDocumentValidation": "yes"}`, `.*bypassDocumentValidation is true or false`},
 		{"an assert with count and expect", `{"op": "assert", "collection": "users", "filter": {}, "count": {"$numberInt": "1"}, "expect": "exists"}`, `.*an assert states exactly one of count and expect`},
 		{"an assert with neither", `{"op": "assert", "collection": "users", "filter": {}}`, `.*an assert states exactly one of count and expect`},
@@ -156,7 +177,7 @@ func TestParse_FailurePath(t *testing.T) {
 // owner and reads back to the same operation.
 func TestEnvelope_HappyPath(t *testing.T) {
 	c := testcheck.New(t)
-	operation, err := parse(c, `{"op": "delete", "collection": "users", "filter": {"a": {"$numberInt": "1"}}, "multi": true}`)
+	operation, err := parse(c, `{"op": "delete", "collection": "users", "filter": {"a": {"$numberInt": "1"}}, "multi": true, "expectedAtMost": {"$numberLong": "3"}, "maxTime": "5s"}`)
 	c.Assert(err, qt.IsNil)
 	envelope, err := docop.Envelope(providerID, operation)
 	c.Assert(err, qt.IsNil)

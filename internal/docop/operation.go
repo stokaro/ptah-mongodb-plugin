@@ -72,6 +72,10 @@ const (
 	// MinTimeBudget and MaxTimeBudget bound a backfill's time budget.
 	MinTimeBudget = time.Second
 	MaxTimeBudget = 24 * time.Hour
+	// MinMaxTime and MaxMaxTime bound the time limit of an update's or a
+	// delete's commands.
+	MinMaxTime = time.Millisecond
+	MaxMaxTime = 24 * time.Hour
 )
 
 // ErrOperation reports an operation the provider does not run. Its text, and
@@ -104,6 +108,17 @@ type Operation struct {
 	// Multi makes an update or a delete apply to every matching document
 	// rather than the first.
 	Multi bool
+	// ExpectedAtMost is the most documents an update or a delete of many
+	// documents may match. Execute counts the documents the filter matches
+	// before the write, and writes nothing when they are more. The count
+	// does not stop a concurrent writer from adding matching documents
+	// before the write runs, so the outcome reports a write that matched
+	// more. A write with Multi states it; a write of one document does not.
+	ExpectedAtMost *int64
+	// MaxTime, when set, is how long the server may run each command of an
+	// update or a delete: the count before a write of many documents, and
+	// the write. A write it stops may have changed some documents.
+	MaxTime time.Duration
 	// Count is the number of documents an assertion expects the filter to
 	// match; Expect is ExpectExists or ExpectAbsent instead.
 	Count  *int64
@@ -131,8 +146,8 @@ func (o Operation) Writes() bool {
 // the order the canonical payload writes them.
 var fields = map[Op][]string{
 	Insert:   {"documents", "bypassDocumentValidation"},
-	Update:   {"filter", "update", "multi", "bypassDocumentValidation"},
-	Delete:   {"filter", "multi"},
+	Update:   {"filter", "update", "multi", "expectedAtMost", "maxTime", "bypassDocumentValidation"},
+	Delete:   {"filter", "multi", "expectedAtMost", "maxTime"},
 	Assert:   {"filter", "count", "expect"},
 	Backfill: {"filter", "update", "batchSize", "timeBudget", "converges", "bypassDocumentValidation"},
 }
@@ -347,8 +362,41 @@ func (o *Operation) readWrite(values map[string]bson.RawValue) error {
 		}
 	}
 	var err error
-	o.Multi, err = readFlag(values, "multi")
-	return err
+	if o.Multi, err = readFlag(values, "multi"); err != nil {
+		return err
+	}
+	if err := o.readBound(values); err != nil {
+		return err
+	}
+	if value, set := values["maxTime"]; set {
+		text, ok := value.StringValueOK()
+		limit, err := time.ParseDuration(text)
+		if !ok || err != nil || limit%time.Millisecond != 0 || limit < MinMaxTime || limit > MaxMaxTime {
+			return fmt.Errorf("%w: maxTime is a duration such as \"30s\", in whole milliseconds, from %s to %s", ErrOperation, MinMaxTime, MaxMaxTime)
+		}
+		o.MaxTime = limit
+	}
+	return nil
+}
+
+// readBound reads expectedAtMost, which a write of many documents states
+// and a write of one document does not.
+func (o *Operation) readBound(values map[string]bson.RawValue) error {
+	value, set := values["expectedAtMost"]
+	switch {
+	case o.Multi && !set:
+		return fmt.Errorf("%w: %s of many documents (multi) states expectedAtMost, the most documents its filter may match", ErrOperation, o.Op.named())
+	case !o.Multi && set:
+		return fmt.Errorf("%w: expectedAtMost bounds a write of many documents (multi); a write of one document needs none", ErrOperation)
+	case !set:
+		return nil
+	}
+	n, ok := wholeNumber(value)
+	if !ok || n < 1 {
+		return fmt.Errorf("%w: expectedAtMost is a whole number of documents from 1, written as $numberInt or $numberLong", ErrOperation)
+	}
+	o.ExpectedAtMost = &n
+	return nil
 }
 
 func (o *Operation) readAssert(values map[string]bson.RawValue) error {

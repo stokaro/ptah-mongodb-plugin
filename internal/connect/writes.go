@@ -4,10 +4,12 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 	"go.mongodb.org/mongo-driver/v2/mongo"
 	"go.mongodb.org/mongo-driver/v2/mongo/options"
+	"go.mongodb.org/mongo-driver/v2/x/mongo/driver"
 )
 
 // Effect is what a write is known to have done.
@@ -58,12 +60,18 @@ var (
 	// update of many documents that fails, whatever it changed before the
 	// failure, so the counts do not say how far it got.
 	ErrPartial = errors.New("the server stopped a write of several documents part of the way")
+	// ErrTimeLimit reports a command that ran out of the time limit the
+	// unit states. The server stops a command at its maxTimeMS, which the
+	// driver derives from the limit, so a write it stops may have changed
+	// some documents.
+	ErrTimeLimit = errors.New("the command reached the unit's maxTime")
 )
 
 // Server error codes a write tells apart.
 const (
 	codeFailedToParse           = 9
 	codeNamespaceExists         = 48
+	codeMaxTimeMSExpired        = 50
 	codeDocumentValidation      = 121
 	codeNotWritablePrimary      = 10107
 	codeNotPrimaryNoSecondaryOk = 13435
@@ -92,6 +100,8 @@ type WriteOptions struct {
 	Multi bool
 	// BypassValidation skips the collection's validator.
 	BypassValidation bool
+	// MaxTime, when positive, is how long the server may run the write.
+	MaxTime time.Duration
 }
 
 func (o WriteOptions) reach() reach {
@@ -99,6 +109,54 @@ func (o WriteOptions) reach() reach {
 		return manyDocuments
 	}
 	return oneDocument
+}
+
+// limit returns ctx bounded by the time limit, when one is set. The driver
+// sends the time left before the deadline as the command's maxTimeMS, so
+// the server stops the command itself rather than run on after the
+// provider stops waiting.
+func limit(ctx context.Context, maxTime time.Duration) (context.Context, context.CancelFunc) {
+	if maxTime <= 0 {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, maxTime)
+}
+
+// timedOut reports whether a command sent under limited, ctx bounded by
+// maxTime, failed because maxTime ran out: the server stopped it
+// (MaxTimeMSExpired), or the deadline passed first. The driver's read of the
+// reply can fail at the deadline before limited reports it, so the
+// deadline's error in err counts too. It does not when ctx ended, or when
+// ctx's own deadline came no later than maxTime, which made it the limit the
+// driver sent.
+func timedOut(ctx, limited context.Context, maxTime time.Duration, err error) bool {
+	if err == nil || maxTime <= 0 || ctx.Err() != nil {
+		return false
+	}
+	own, bounded := ctx.Deadline()
+	sent, _ := limited.Deadline()
+	if bounded && !own.After(sent) {
+		return false
+	}
+	var serverErr mongo.ServerError
+	return limited.Err() != nil || errors.Is(err, context.DeadlineExceeded) ||
+		errors.As(err, &serverErr) && serverErr.HasErrorCode(codeMaxTimeMSExpired)
+}
+
+// outcome classifies the error of a write sent under limited, with ctx
+// the caller's context. A limit shorter than the round trip to the server
+// leaves the driver nothing to send as maxTimeMS, and it sends nothing.
+func (o WriteOptions) outcome(ctx, limited context.Context, err error) Written {
+	switch {
+	case timedOut(ctx, limited, o.MaxTime, err) && errors.Is(err, driver.ErrDeadlineWouldBeExceeded):
+		return Written{Effect: Unchanged, Err: ErrTimeLimit}
+	case timedOut(ctx, limited, o.MaxTime, err) && o.Multi:
+		return Written{Effect: Uncertain, Err: errors.Join(ErrPartial, ErrTimeLimit)}
+	case timedOut(ctx, limited, o.MaxTime, err):
+		return Written{Effect: Uncertain, Err: ErrTimeLimit}
+	default:
+		return written(ctx, err, o.reach())
+	}
 }
 
 // written classifies the error of a write that was dispatched.
@@ -224,21 +282,23 @@ func (c *Conn) Update(ctx context.Context, collection string, filter bson.Raw, u
 		return Written{Effect: Unchanged, Err: ErrWriteRefused}
 	}
 	coll := c.database.Collection(collection)
+	limited, cancel := limit(ctx, write.MaxTime)
+	defer cancel()
 	var result *mongo.UpdateResult
 	if write.Multi {
 		opts := options.UpdateMany()
 		if write.BypassValidation {
 			opts.SetBypassDocumentValidation(true)
 		}
-		result, err = coll.UpdateMany(ctx, filter, argument, opts)
+		result, err = coll.UpdateMany(limited, filter, argument, opts)
 	} else {
 		opts := options.UpdateOne()
 		if write.BypassValidation {
 			opts.SetBypassDocumentValidation(true)
 		}
-		result, err = coll.UpdateOne(ctx, filter, argument, opts)
+		result, err = coll.UpdateOne(limited, filter, argument, opts)
 	}
-	out := written(ctx, err, write.reach())
+	out := write.outcome(ctx, limited, err)
 	if out.Effect == Done && result != nil {
 		out.Matched, out.Modified = result.MatchedCount, result.ModifiedCount
 	}
@@ -263,14 +323,16 @@ func (c *Conn) UpdateIDs(ctx context.Context, collection string, ids []bson.RawV
 // Multi.
 func (c *Conn) Delete(ctx context.Context, collection string, filter bson.Raw, write WriteOptions) Written {
 	coll := c.database.Collection(collection)
+	limited, cancel := limit(ctx, write.MaxTime)
+	defer cancel()
 	var result *mongo.DeleteResult
 	var err error
 	if write.Multi {
-		result, err = coll.DeleteMany(ctx, filter)
+		result, err = coll.DeleteMany(limited, filter)
 	} else {
-		result, err = coll.DeleteOne(ctx, filter)
+		result, err = coll.DeleteOne(limited, filter)
 	}
-	out := written(ctx, err, write.reach())
+	out := write.outcome(ctx, limited, err)
 	if out.Effect == Done && result != nil {
 		out.Deleted = result.DeletedCount
 	}
@@ -278,14 +340,25 @@ func (c *Conn) Delete(ctx context.Context, collection string, filter bson.Raw, w
 }
 
 // Count returns how many documents of collection filter matches, counting
-// no further than limit when limit is positive.
-func (c *Conn) Count(ctx context.Context, collection string, filter bson.Raw, limit int64) (int64, error) {
+// no further than most when most is positive.
+func (c *Conn) Count(ctx context.Context, collection string, filter bson.Raw, most int64) (int64, error) {
+	return c.CountWithin(ctx, collection, filter, most, 0)
+}
+
+// CountWithin is Count under a time limit, when maxTime is positive. A
+// count that runs out of it fails with ErrTimeLimit.
+func (c *Conn) CountWithin(ctx context.Context, collection string, filter bson.Raw, most int64, maxTime time.Duration) (int64, error) {
 	opts := options.Count()
-	if limit > 0 {
-		opts.SetLimit(limit)
+	if most > 0 {
+		opts.SetLimit(most)
 	}
-	n, err := c.database.Collection(collection).CountDocuments(ctx, filter, opts)
-	if err != nil {
+	limited, cancel := limit(ctx, maxTime)
+	defer cancel()
+	n, err := c.database.Collection(collection).CountDocuments(limited, filter, opts)
+	switch {
+	case timedOut(ctx, limited, maxTime, err):
+		return 0, ErrTimeLimit
+	case err != nil:
 		return 0, readError(ctx, err)
 	}
 	return n, nil
@@ -333,6 +406,10 @@ func readError(ctx context.Context, err error) error {
 	}
 	var serverErr mongo.ServerError
 	switch {
+	case mongo.IsNetworkError(err) || mongo.IsTimeout(err):
+		// The driver reports a failed read of the reply as a CommandError
+		// with no code, which is a ServerError the server never sent.
+		return ErrUnavailable
 	case errors.As(err, &serverErr) && serverErr.HasErrorCode(codeUnauthorized):
 		return ErrReadUnauthorized
 	case errors.As(err, &serverErr):

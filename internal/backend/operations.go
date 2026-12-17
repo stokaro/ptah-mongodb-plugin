@@ -132,6 +132,8 @@ func readReason(err error) string {
 		return connect.ErrReadUnauthorized.Error()
 	case errors.Is(err, connect.ErrReadRefused):
 		return connect.ErrReadRefused.Error()
+	case errors.Is(err, connect.ErrTimeLimit):
+		return connect.ErrTimeLimit.Error()
 	default:
 		return connect.ErrUnavailable.Error()
 	}
@@ -142,7 +144,7 @@ func readReason(err error) string {
 func writeReason(err error) string {
 	cause := connect.ErrWriteRefused.Error()
 	for _, known := range []error{
-		connect.ErrDocumentValidation, connect.ErrDuplicateKey, connect.ErrWriteUnauthorized, connect.ErrWriteConcern, connect.ErrUnavailable,
+		connect.ErrDocumentValidation, connect.ErrDuplicateKey, connect.ErrWriteUnauthorized, connect.ErrWriteConcern, connect.ErrTimeLimit, connect.ErrUnavailable,
 		context.Canceled, context.DeadlineExceeded,
 	} {
 		if errors.Is(err, known) {
@@ -185,25 +187,47 @@ func runAssert(ctx context.Context, conn *connect.Conn, operation docop.Operatio
 	}
 }
 
-// runWrite dispatches an insert, an update or a delete whose record is
-// written, and settles the record by the outcome.
 // writeOptions returns the choices operation states for its write.
 func writeOptions(operation docop.Operation) connect.WriteOptions {
-	return connect.WriteOptions{Multi: operation.Multi, BypassValidation: operation.BypassDocumentValidation}
+	return connect.WriteOptions{Multi: operation.Multi, BypassValidation: operation.BypassDocumentValidation, MaxTime: operation.MaxTime}
 }
 
+// reasonConcurrentWriters is why a write of many documents can match more
+// than its bound after the count before it said otherwise.
+const reasonConcurrentWriters = "documents came to match the filter between the count and the write; the count does not stop concurrent writers"
+
+// bounded counts the documents a write of many documents would match, no
+// further than one past its expectedAtMost, and returns why the write may
+// not run, or "". The server reports an update or a delete of many
+// documents that fails part of the way as changing none, so the read also
+// finds a filter the server refuses while that proves nothing changed.
+func bounded(ctx context.Context, conn *connect.Conn, operation docop.Operation) string {
+	most := *operation.ExpectedAtMost
+	n, err := conn.CountWithin(ctx, operation.Collection, operation.Filter, most+1, operation.MaxTime)
+	switch {
+	case errors.Is(err, connect.ErrTimeLimit):
+		return "the count before the write reached the unit's maxTime; nothing was written"
+	case err != nil:
+		return "the server refused the filter: " + readReason(err)
+	case n > most:
+		return fmt.Sprintf("the filter matches more documents than the unit's expectedAtMost (%d); nothing was written", most)
+	default:
+		return ""
+	}
+}
+
+// runWrite dispatches an insert, an update or a delete whose record is
+// written, and settles the record by the outcome.
 func runWrite(ctx context.Context, conn *connect.Conn, operation docop.Operation, key string) apply.Result {
 	if operation.Multi {
-		// The server reports an update or a delete of many documents that
-		// fails part of the way as changing none, so a filter it refuses is
-		// found by a read first, while that proves nothing changed.
-		if _, err := conn.Count(ctx, operation.Collection, operation.Filter, 1); err != nil {
+		if reason := bounded(ctx, conn, operation); reason != "" {
 			forget(ctx, conn, key)
-			return unchanged("the server refused the filter: " + readReason(err))
+			return unchanged(reason)
 		}
 	}
 	var written connect.Written
 	var message string
+	var reached int64
 	switch operation.Op {
 	case docop.Insert:
 		written = conn.Insert(ctx, operation.Collection, operation.Documents, writeOptions(operation))
@@ -211,9 +235,14 @@ func runWrite(ctx context.Context, conn *connect.Conn, operation docop.Operation
 	case docop.Update:
 		written = conn.Update(ctx, operation.Collection, operation.Filter, operation.Update, writeOptions(operation))
 		message = fmt.Sprintf("matched %d documents and modified %d", written.Matched, written.Modified)
+		reached = written.Matched
 	default:
 		written = conn.Delete(ctx, operation.Collection, operation.Filter, writeOptions(operation))
 		message = fmt.Sprintf("deleted %d documents", written.Deleted)
+		reached = written.Deleted
+	}
+	if operation.ExpectedAtMost != nil && reached > *operation.ExpectedAtMost {
+		message += fmt.Sprintf(", more than the unit's expectedAtMost (%d): %s", *operation.ExpectedAtMost, reasonConcurrentWriters)
 	}
 	switch written.Effect {
 	case connect.Done:
