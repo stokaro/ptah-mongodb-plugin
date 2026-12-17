@@ -105,6 +105,35 @@ func TestDecodeCollection_Observation(t *testing.T) {
 	c.Assert(desired, qt.DeepEquals, model.Collection{})
 }
 
+// Index ownership and a rename are declarations: a desired collection
+// keeps them, and an observed value that carries either is refused, since
+// the server reports neither.
+func TestDecodeCollection_Ownership(t *testing.T) {
+	for _, test := range []struct {
+		name, payload string
+		want          model.Collection
+	}{
+		{"all indexes", `{"options":{},"indexes":"all"}`, model.Collection{AllIndexes: true}},
+		{"a rename", `{"options":{},"renamedFrom":"people"}`, model.Collection{RenamedFrom: "people"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := testcheck.New(t)
+			payload := ejson(c, test.payload)
+
+			desired, err := model.DecodeCollection(payload, model.Desired)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(desired.AllIndexes, qt.Equals, test.want.AllIndexes)
+			c.Assert(desired.RenamedFrom, qt.Equals, test.want.RenamedFrom)
+
+			observed, err := model.DecodeCollection(payload, model.Observed)
+
+			c.Assert(err, qt.ErrorMatches, `.*an observed collection carries no index ownership or rename; both are declarations`)
+			c.Assert(observed, qt.DeepEquals, model.Collection{})
+		})
+	}
+}
+
 // Options that MongoDB treats alike project alike: the server's defaults,
 // whether written or not, the option order, and a collation written in full
 // by the server or briefly by an author.

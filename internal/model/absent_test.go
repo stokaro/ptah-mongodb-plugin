@@ -34,13 +34,14 @@ func TestAbsentValue_HappyPath(t *testing.T) {
 			c.Assert(object.Collection, qt.IsNil)
 			c.Assert(object.View, qt.IsNil)
 			c.Assert(object.Index, qt.IsNil)
-			c.Assert(bson.Raw(object.Project()).String(), qt.Equals, `{"absent": true}`)
+			c.Assert(object.Project().String(), qt.Equals, `{"absent": true}`)
 		})
 	}
 }
 
-// An absent value carries nothing else, says true, is never observed, and
-// never names the _id index, which exists with its collection.
+// An absent value carries nothing else, says true, is never observed,
+// names an object kind, and never names the _id index, which exists with its
+// collection.
 func TestAbsentValue_FailurePath(t *testing.T) {
 	logs := absentSubjects[0]
 	for _, test := range []struct {
@@ -57,6 +58,10 @@ func TestAbsentValue_FailurePath(t *testing.T) {
 		{
 			name: "the _id index", subject: model.Subject{Kind: model.KindIndex, Collection: "users", Name: model.IDIndexName},
 			payload: bson.D{{Key: "absent", Value: true}}, want: model.ErrDeclaration,
+		},
+		{
+			name: "a kind that is no object kind", subject: model.Subject{Kind: "ptah.run/mongodb/search_index", Collection: "users", Name: "default"},
+			payload: bson.D{{Key: "absent", Value: true}}, want: model.ErrReference,
 		},
 	} {
 		t.Run(test.name, func(t *testing.T) {
