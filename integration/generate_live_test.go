@@ -17,17 +17,18 @@ import (
 )
 
 // Ptah's generate writes a plan to a migration file, and a later migration
-// runs the file: the provider plans a declared schema, encodes the rendered
-// units as the body of a mongodb.json file, the same body each time, splits
-// the body back into the units it encoded, and runs them. The database
-// then holds the declaration, and a second plan against it is empty.
+// runs the file: the provider plans a declared schema, renders it in the
+// FILE form, encodes the units as the body of a mongodb.json file, the same
+// body each time, splits the body back into the units it encoded, and runs
+// them. The database then holds the declaration, and a second plan against
+// it is empty.
 func TestGenerateMigrationLive(t *testing.T) {
 	c := testcheck.New(t)
 	h := newHost(c)
 	planned := h.plan(c, h.declared(c, schema))
 	c.Assert(planned.GetDiagnostics(), qt.HasLen, 0, qt.Commentf("%v", planned.GetDiagnostics()))
 	request := &protocol.EncodeMigrationRequest{Engine: model.Engine, Format: migration.Extension, Direction: protocol.EncodeMigrationRequest_UP,
-		Description: "schema", Units: h.render(c, planned)}
+		Description: "schema", Units: h.renderIn(c, protocol.RenderRequest_FILE, planned)}
 
 	encoded, err := h.client.EncodeMigration(c.Context(), request)
 	c.Assert(err, qt.IsNil)

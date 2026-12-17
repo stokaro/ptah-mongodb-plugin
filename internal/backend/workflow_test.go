@@ -99,6 +99,29 @@ func TestRender_FailurePath(t *testing.T) {
 	c.Assert(result, qt.IsNil)
 }
 
+// A planned operation bound by its UUID alone has no precondition a file
+// can carry, so its FILE form is refused by name with NO_FILE_FORM rather
+// than written as a unit that checks nothing.
+func TestRender_FileFormFailurePath(t *testing.T) {
+	c := testcheck.New(t)
+	request := &protocol.RenderRequest{Engine: model.Engine, Form: protocol.RenderRequest_FILE, Changes: []*protocol.Change{
+		renderedChange(c, "0.0 createCollection", model.Operation{Op: model.OpCreateCollection, Collection: "logs", Body: ejson(c, `{}`)}),
+		renderedChange(c, "1.0 modifyCollection", model.Operation{Op: model.OpModifyCollection, Collection: "users", Body: ejson(c, `{"validationAction": "warn"}`),
+			Expect: model.Expectation{UUID: []byte("0123456789abcdef")}}),
+	}}
+	c.Assert(provider.ValidateRenderRequest(backend.Description(), request), qt.IsNil)
+
+	result, err := backend.New().Render(c.Context(), request)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(provider.ValidateRender(request, result), qt.IsNil)
+	c.Assert(result.GetUnits(), qt.HasLen, 0)
+	c.Assert(result.GetRefusal().GetChangeId(), qt.Equals, "1.0 modifyCollection")
+	c.Assert(result.GetRefusal().GetReason(), qt.Equals, protocol.RenderRefusal_NO_FILE_FORM)
+	c.Assert(result.GetRefusal().GetMessage(), qt.Equals, "the operation binds to one collection by its UUID alone and states no definition "+
+		"a migration file can check")
+}
+
 // An export converts observed values to desired ones, and nothing else.
 func TestConvertValues_FailurePath(t *testing.T) {
 	c := testcheck.New(t)

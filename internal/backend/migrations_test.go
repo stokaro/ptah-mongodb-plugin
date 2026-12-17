@@ -66,54 +66,68 @@ func TestEncodeMigration_RenderedUnits(t *testing.T) {
 	c.Assert(split.GetUnits()[1].GetNative(), qt.CmpEquals(protocmp.Transform()), rendered.GetUnits()[1].GetNative())
 }
 
-// A file holds a planned operation without the UUID of the collection the
-// plan read, and with the definition it expects: the split returns the
-// operation Portable writes.
-func TestEncodeMigration_WithoutTheUUID(t *testing.T) {
-	c := testcheck.New(t)
+// boundOperations are planned operations that expect the UUID of the
+// collection the plan read and the definition of what they change.
+func boundOperations(c *qt.C) []model.Operation {
+	c.Helper()
 	uuid := []byte("0123456789abcdef")
-	planned := []model.Operation{
+	return []model.Operation{
 		{Op: model.OpModifyCollection, Collection: "users", Body: ejson(c, `{"validationAction": "warn"}`),
 			Expect: model.Expectation{UUID: uuid, Options: ejson(c, `{"validator": {"email": {"$type": "string"}}}`)}},
 		{Op: model.OpDropIndex, Collection: "users", Index: "email_1",
 			Expect: model.Expectation{UUID: uuid, Index: ejson(c, `{"key": {"email": {"$numberInt": "1"}}, "name": "email_1"}`)}},
 	}
-	request := encodeRequest(c, planned...)
+}
+
+// A file holds the units Render writes in the FILE form: each operation
+// without the UUID of the collection the plan read, with the definition it
+// expects. The encoder writes them unchanged, and the split returns them,
+// as the SDK's round-trip law requires.
+func TestEncodeMigration_FileUnits(t *testing.T) {
+	c := testcheck.New(t)
+	planned := boundOperations(c)
+	request := encodeRequest(c, protocol.RenderRequest_FILE, planned...)
 
 	encoded, err := backend.New().EncodeMigration(c.Context(), request)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(provider.ValidateEncodedMigration(backend.Description(), request, encoded), qt.IsNil)
 	c.Assert(encoded.GetBody(), qt.Not(qt.Contains), `"uuid"`)
+	split, err := backend.New().SplitMigration(c.Context(), &protocol.SplitMigrationRequest{Engine: model.Engine, Format: migration.Extension, Body: encoded.GetBody()})
+	c.Assert(err, qt.IsNil)
+	c.Assert(provider.ValidateMigrationRoundTrip(request, split), qt.IsNil)
 	c.Assert(splitOperations(c, encoded.GetBody()), qt.DeepEquals, []model.Operation{planned[0].Portable(), planned[1].Portable()})
 }
 
-// A planned operation bound by its UUID alone has no precondition a file
-// can carry, and the encoder refuses it rather than write a unit that
-// checks nothing.
-func TestEncodeMigration_UUIDAlone(t *testing.T) {
+// A unit that expects a collection's UUID is bound to the database the plan
+// read. The encoder refuses it and names it, rather than write it without
+// the UUID: the split would then differ from the unit it was given.
+func TestEncodeMigration_FailurePath(t *testing.T) {
 	c := testcheck.New(t)
-	request := encodeRequest(c, model.Operation{Op: model.OpModifyCollection, Collection: "users", Body: ejson(c, `{"validationAction": "warn"}`),
-		Expect: model.Expectation{UUID: []byte("0123456789abcdef")}})
+	request := encodeRequest(c, protocol.RenderRequest_ANY, boundOperations(c)...)
 
 	encoded, err := backend.New().EncodeMigration(c.Context(), request)
 
 	c.Assert(err, qt.IsNil)
+	c.Assert(provider.ValidateEncodedMigration(backend.Description(), request, encoded), qt.IsNil)
 	c.Assert(encoded.GetBody(), qt.Equals, "")
 	c.Assert(encoded.GetRefusal().GetChangeId(), qt.Equals, "0.0 modifyCollection")
-	c.Assert(encoded.GetRefusal().GetReason(), qt.Equals, "the operation binds to one collection by its UUID alone and states no definition "+
-		"a migration file can check")
+	c.Assert(encoded.GetRefusal().GetReason(), qt.Equals, "the operation expects the UUID of a collection of the database the plan read, "+
+		"and a migration file binds no collection; Ptah writes a file from the units Render returns in the FILE form")
 }
 
-// encodeRequest renders operations as the units of an up file.
-func encodeRequest(c *qt.C, operations ...model.Operation) *protocol.EncodeMigrationRequest {
+// encodeRequest renders operations in form as the units of an up file.
+func encodeRequest(c *qt.C, form protocol.RenderRequest_Form, operations ...model.Operation) *protocol.EncodeMigrationRequest {
 	c.Helper()
 	changes := make([]*protocol.Change, 0, len(operations))
 	for i, operation := range operations {
 		changes = append(changes, renderedChange(c, fmt.Sprintf("%d.0 %s", i, operation.Op), operation))
 	}
-	rendered, err := backend.New().Render(c.Context(), &protocol.RenderRequest{Engine: model.Engine, Changes: changes})
+	render := &protocol.RenderRequest{Engine: model.Engine, Form: form, Changes: changes}
+	c.Assert(provider.ValidateRenderRequest(backend.Description(), render), qt.IsNil)
+	rendered, err := backend.New().Render(c.Context(), render)
 	c.Assert(err, qt.IsNil)
+	c.Assert(provider.ValidateRender(render, rendered), qt.IsNil)
 	request := &protocol.EncodeMigrationRequest{Engine: model.Engine, Format: migration.Extension, Direction: protocol.EncodeMigrationRequest_UP, Units: rendered.GetUnits()}
 	c.Assert(provider.ValidateEncodeMigrationRequest(backend.Description(), request), qt.IsNil)
 	return request

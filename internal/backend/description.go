@@ -48,8 +48,9 @@ const ReversalID = "objects"
 
 // minMinor is the contract minor the provider needs: 26.8 added the NUMBER
 // attribute of HCL claims, which ttl_seconds, size and max use, and the
-// migration format.
-const minMinor = 8
+// migration format, and 26.9 the FILE form of Render, without which a
+// migration file would hold units bound to the planned database.
+const minMinor = 9
 
 // engineFeatures are the two-way features the engine takes part in: the
 // declarative schema workflow, then versioned migrations, whose history and
@@ -69,6 +70,9 @@ var engineFeatures = []string{
 	provider.LocksFeature,
 	provider.MigrationSplitFeature,
 	provider.MigrationFormatFeature,
+	// A migration file holds the units Render writes in the FILE form,
+	// which bind no collection UUID.
+	provider.RenderFileUnitsFeature,
 	// A generated migration's down file plans the reverse of its changes.
 	provider.ReverseChangesFeature,
 }

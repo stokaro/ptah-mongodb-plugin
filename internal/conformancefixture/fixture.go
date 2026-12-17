@@ -157,6 +157,27 @@ func Calls() ([]conformance.Call, error) {
 	// A plan's createIndex, as Render hands it to the host for its file.
 	planned := b.change("1.0 createIndex", model.Operation{Op: model.OpCreateIndex, Collection: "users", Index: "email_1",
 		Body: b.document(`{"key":{"email":{"$numberInt":"1"}},"name":"email_1","unique":true}`)}).GetNative().GetValue().GetValue()
+	// A plan's change of an existing collection and drop of one of its
+	// indexes, bound to the collection's UUID as a plan for schema apply
+	// binds them. The FILE form writes them without it; the encoder refuses
+	// them as the ANY form writes them.
+	uuid := []byte("conformance-uuid")
+	options := b.document(`{"validator":{"$jsonSchema":{"required":["email"]}},"validationLevel":"moderate"}`)
+	emailSpec := b.document(`{"key":{"email":{"$numberInt":"1"}},"name":"email_1"}`)
+	bound := b.render(
+		model.Operation{Op: model.OpModifyCollection, Collection: "users", Body: b.document(`{"validationLevel":"strict"}`),
+			Expect: model.Expectation{UUID: uuid, Options: options}},
+		model.Operation{Op: model.OpDropIndex, Collection: "users", Index: "email_1", Expect: model.Expectation{UUID: uuid, Index: emailSpec}},
+	)
+	boundUnits := make([]*protocol.Unit, 0, len(bound.GetChanges()))
+	for _, change := range bound.GetChanges() {
+		boundUnits = append(boundUnits, native(change.GetNative().GetValue().GetValue()))
+	}
+	// An operation bound by the UUID alone checks nothing once the UUID is
+	// gone, so it has no FILE form.
+	uuidAlone := b.render(model.Operation{Op: model.OpModifyCollection, Collection: "users", Body: b.document(`{"validationLevel":"strict"}`),
+		Expect: model.Expectation{UUID: uuid}})
+	uuidAlone.Form = protocol.RenderRequest_FILE
 	insert := b.operation(`{"op": "insert", "collection": "plans", "documents": [{"_id": "free", "seats": {"$numberInt": "1"}}]}`)
 	backfill := b.operation(`{"op": "backfill", "collection": "users", "filter": {"plan": {"$exists": false}}, "update": {"$set": {"plan": "free"}}, ` +
 		`"batchSize": {"$numberInt": "500"}, "timeBudget": "10m", "converges": true}`)
@@ -185,11 +206,19 @@ func Calls() ([]conformance.Call, error) {
 		}}}},
 		{Name: "render", Request: &protocol.RenderRequest{Engine: model.Engine, Changes: []*protocol.Change{b.change("0.0 createCollection", create)}}},
 		{Name: "render-refused", Refused: true, Request: &protocol.RenderRequest{Engine: model.Engine, Changes: []*protocol.Change{dropID}}},
+		// The suite renders this call again in the FILE form, then encodes
+		// and splits the units that form writes.
+		{Name: "render-bound", Request: bound},
+		// The reply refuses the change by name with NO_FILE_FORM.
+		{Name: "render-file-refused", Request: uuidAlone},
 		{Name: "decode", Request: decode("validator", `{"$jsonSchema": {"required": ["email"]}}`)},
 		{Name: "decode-refused", Refused: true, Request: decode("validator", `{"a": 1, "a": 2}`)},
 		{Name: "reverse", Request: reversal},
 		{Name: "encode-up", Request: encode(protocol.EncodeMigrationRequest_UP, native(insert), native(planned), native(backfill))},
 		{Name: "encode-down", Request: encode(protocol.EncodeMigrationRequest_DOWN, native(remove))},
+		// Units bound to a collection's UUID have no place in a file: the
+		// reply refuses the first and names it.
+		{Name: "encode-uuid-bound", Request: encode(protocol.EncodeMigrationRequest_UP, boundUnits...)},
 		// A SQL unit has no place in the format: the reply refuses it.
 		{Name: "encode-sql", Request: encode(protocol.EncodeMigrationRequest_UP, &protocol.Unit{Body: &protocol.Unit_Sql{Sql: "SELECT 1"}})},
 		{Name: "split", Request: &protocol.SplitMigrationRequest{Engine: model.Engine, Format: migration.Extension, Body: File(

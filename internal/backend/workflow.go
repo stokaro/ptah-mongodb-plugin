@@ -6,6 +6,7 @@ import (
 	"fmt"
 
 	"google.golang.org/grpc/codes"
+	"google.golang.org/protobuf/proto"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 	"ptah.run/provider-sdk/runtime"
 
@@ -87,20 +88,47 @@ func (p *Provider) PlanFeatures(_ context.Context, request *protocol.PlanFeature
 // Render returns each planned operation as a native unit: the operation's
 // envelope, which Execute reads back. It refuses a change that is not one of
 // the provider's operations.
+//
+// In the FILE form, which Ptah asks for when it writes a migration file,
+// each unit holds the operation as Portable returns it: it expects no
+// collection UUID, which binds it to the planned database, and checks each
+// object by name and definition instead. An operation that would then check
+// nothing refuses the batch with NO_FILE_FORM, naming its change.
 func (p *Provider) Render(_ context.Context, request *protocol.RenderRequest) (*protocol.RenderResult, error) {
+	file := request.GetForm() == protocol.RenderRequest_FILE
 	result := &protocol.RenderResult{Complete: true}
 	for i, change := range request.GetChanges() {
 		native := change.GetNative()
 		if native == nil || native.GetRole() != protocol.NativeOperation_STATEMENT {
 			return nil, runtime.ErrorWithReason(codes.InvalidArgument, fmt.Sprintf("change %d is not a MongoDB operation", i))
 		}
-		if _, err := operation(native.GetValue().GetValue()); err != nil {
+		envelope := native.GetValue().GetValue()
+		planned, err := operation(envelope)
+		if err != nil {
 			return nil, runtime.ErrorWithReason(codes.InvalidArgument, fmt.Sprintf("change %d: %s", i, reasonOf(err)))
 		}
-		result.Units = append(result.Units, &protocol.Unit{ChangeId: change.GetId(), Body: &protocol.Unit_Native{Native: native.GetValue().GetValue()}})
+		if file {
+			written := planned.Portable()
+			if written.Validate() != nil {
+				// The planned operation is valid, so only the UUID it lost
+				// can make it invalid: it expected nothing else.
+				return &protocol.RenderResult{Refusal: &protocol.RenderRefusal{ChangeId: change.GetId(), Reason: protocol.RenderRefusal_NO_FILE_FORM,
+					Message: noFileForm}}, nil
+			}
+			payload, err := written.Payload()
+			if err != nil {
+				return nil, runtime.ErrorWithReason(codes.InvalidArgument, fmt.Sprintf("change %d: %s", i, reasonOf(err)))
+			}
+			envelope = proto.CloneOf(envelope)
+			envelope.Payload = payload
+		}
+		result.Units = append(result.Units, &protocol.Unit{ChangeId: change.GetId(), Body: &protocol.Unit_Native{Native: envelope}})
 	}
 	return result, nil
 }
+
+// noFileForm is the reason a change has no unit a migration file can hold.
+const noFileForm = "the operation binds to one collection by its UUID alone and states no definition a migration file can check"
 
 // operation reads and checks a native unit's envelope.
 func operation(envelope *protocol.Envelope) (model.Operation, error) {

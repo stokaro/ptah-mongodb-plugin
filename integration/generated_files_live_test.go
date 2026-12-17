@@ -81,11 +81,12 @@ func (h host) planned(c *qt.C, desired, current *protocol.ComparisonState, chang
 	return result
 }
 
-// encoded renders a plan and writes it as the body of a file.
+// encoded renders a plan in the FILE form, as Ptah does for a migration
+// file, and writes it as the body of a file.
 func (h host) encoded(c *qt.C, direction protocol.EncodeMigrationRequest_Direction, planned *protocol.PlannedFeatures) string {
 	c.Helper()
 	encoded, err := h.client.EncodeMigration(c.Context(), &protocol.EncodeMigrationRequest{Engine: model.Engine, Format: migration.Extension,
-		Direction: direction, Description: "generated", Units: h.render(c, planned)})
+		Direction: direction, Description: "generated", Units: h.renderIn(c, protocol.RenderRequest_FILE, planned)})
 	c.Assert(err, qt.IsNil)
 	c.Assert(encoded.GetRefusal(), qt.IsNil)
 	return encoded.GetBody()

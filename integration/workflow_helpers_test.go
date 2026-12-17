@@ -145,7 +145,15 @@ func stepNames(c *qt.C, planned *protocol.PlannedFeatures) []string {
 // render renders the steps of a plan in order, as the host does.
 func (h host) render(c *qt.C, planned *protocol.PlannedFeatures) []*protocol.Unit {
 	c.Helper()
-	request := &protocol.RenderRequest{Engine: model.Engine}
+	return h.renderIn(c, protocol.RenderRequest_ANY, planned)
+}
+
+// renderIn renders a plan's steps in form, in the order they run, and
+// requires the render to refuse nothing. Ptah asks for the FILE form when
+// it writes a migration file.
+func (h host) renderIn(c *qt.C, form protocol.RenderRequest_Form, planned *protocol.PlannedFeatures) []*protocol.Unit {
+	c.Helper()
+	request := &protocol.RenderRequest{Engine: model.Engine, Form: form}
 	for _, step := range ordered(c, planned) {
 		value := step.GetOperation().GetValue()
 		request.Changes = append(request.Changes, &protocol.Change{Id: value.GetId(), Object: value.GetValue().GetOwner(),
@@ -153,6 +161,7 @@ func (h host) render(c *qt.C, planned *protocol.PlannedFeatures) []*protocol.Uni
 	}
 	result, err := h.client.Render(c.Context(), request)
 	c.Assert(err, qt.IsNil)
+	c.Assert(result.GetRefusal(), qt.IsNil)
 	return result.GetUnits()
 }
 

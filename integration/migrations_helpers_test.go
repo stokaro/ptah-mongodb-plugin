@@ -22,8 +22,8 @@ import (
 	"github.com/stokaro/ptah-mongodb-plugin/internal/model"
 )
 
-// migrationHost lists what a host of contract 26.8 that runs versioned
-// migrations in the provider's format lists.
+// migrationHost lists what a host that runs versioned migrations in the
+// provider's format lists.
 var migrationHost = []string{
 	provider.ErrorReasonsFeature, provider.ExecuteFeature, provider.TransactionsFeature, provider.HistoryFeature,
 	provider.LocksFeature, provider.MigrationSplitFeature, provider.MigrationFormatFeature,

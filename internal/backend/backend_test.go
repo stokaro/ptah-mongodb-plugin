@@ -31,8 +31,9 @@ func TestServer(t *testing.T) {
 		provider.DecodeSourceFeature, provider.EncodeSourceFeature, provider.HCLSourceFeature, provider.HCLNumbersFeature, provider.PlanningPolicyFeature, provider.PlanningStatementStyleFeature,
 		provider.PlanningObjectContextFeature, provider.DatabaseContextFeature,
 		provider.TransactionsFeature, provider.HistoryFeature, provider.LocksFeature, provider.MigrationSplitFeature, provider.MigrationFormatFeature,
-		provider.ReverseChangesFeature,
+		provider.RenderFileUnitsFeature, provider.ReverseChangesFeature,
 	})
+	c.Assert(backend.Description().GetMinContract().GetMinor(), qt.Equals, uint32(9))
 	c.Assert(backend.Description().GetEngines()[0].GetMigrationFormats()[0].GetExtension(), qt.Equals, "mongodb.json")
 }
 
