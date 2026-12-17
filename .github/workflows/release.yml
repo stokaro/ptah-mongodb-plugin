@@ -53,13 +53,10 @@ jobs:
             -ldflags "-s -w -X github.com/stokaro/ptah-mongodb-plugin/internal/buildversion.linked=$version" \
             -o bin/ptah-plugin-mongodb ./cmd/ptah-plugin-mongodb
 
-      # The suite's default -require is what Ptah at contract 26.7 requires of
-      # every provider: schema.inspect, schema.render, units.execute and
-      # sql.analyze. MongoDB renders and analyzes no SQL, so the provider lists
-      # only schema.inspect of the four, and the suite runs as a host that
-      # requires that one.
+      # The suite's default -require is what Ptah at contract 26.8 requires of
+      # every provider: schema.inspect, schema.render and units.execute.
       - name: Check the built provider against the contract
-        run: go run ptah.run/provider-sdk/cmd/ptah-provider-conformance -executable bin/ptah-plugin-mongodb -provider-id github.com/stokaro/ptah-mongodb-plugin -require schema.inspect
+        run: go run ptah.run/provider-sdk/cmd/ptah-provider-conformance -executable bin/ptah-plugin-mongodb -provider-id github.com/stokaro/ptah-mongodb-plugin
 
       - name: Test the built provider
         env:
@@ -162,13 +159,10 @@ jobs:
             -ldflags "-s -w -X github.com/stokaro/ptah-mongodb-plugin/internal/buildversion.linked=$version" \
             -o bin/ptah-plugin-mongodb ./cmd/ptah-plugin-mongodb
 
-      # The suite's default -require is what Ptah at contract 26.7 requires of
-      # every provider: schema.inspect, schema.render, units.execute and
-      # sql.analyze. MongoDB renders and analyzes no SQL, so the provider lists
-      # only schema.inspect of the four, and the suite runs as a host that
-      # requires that one.
+      # The suite's default -require is what Ptah at contract 26.8 requires of
+      # every provider: schema.inspect, schema.render and units.execute.
       - name: Check the built provider against the contract
-        run: go run ptah.run/provider-sdk/cmd/ptah-provider-conformance -executable bin/ptah-plugin-mongodb -provider-id github.com/stokaro/ptah-mongodb-plugin -require schema.inspect
+        run: go run ptah.run/provider-sdk/cmd/ptah-provider-conformance -executable bin/ptah-plugin-mongodb -provider-id github.com/stokaro/ptah-mongodb-plugin
 
       - name: Test the built provider
         env:

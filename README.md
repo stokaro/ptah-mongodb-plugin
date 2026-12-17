@@ -6,13 +6,15 @@ talks to it over the experimental provider protocol
 ([Ptah #4204](https://github.com/stokaro/ptah/issues/4204)). The design is
 [Ptah #4205](https://github.com/stokaro/ptah/issues/4205).
 
-**Status: first slice.** The provider opens sessions, inspects a database's
-collections, views and indexes, and compares a declared state with the
-inspected one. It plans, renders and applies nothing yet, and keeps no
-migration history. MongoDB is not a SQL engine: the provider lists none of
-the SQL services a Ptah host of provider contract 26.7 requires of every
-provider (`schema.render`, `units.execute`, `sql.analyze`), so such a host
-refuses to start it. Contract 26.8 drops that requirement.
+**Status: second slice.** The provider runs the declarative schema
+workflow: a schema declared in HCL is compared with the inspected database,
+planned as typed MongoDB operations with their effects, rendered as native
+units and executed, and a live database exports back to HCL. It keeps no
+migration history yet, takes no locks, and reads no migration files or
+document operations. It needs a host of provider contract 26.8 or later:
+26.8 added the NUMBER attribute of HCL claims, which `size`, `max` and
+`ttl_seconds` use. MongoDB is not a SQL engine, so the provider lists no
+`sql.analyze`.
 
 ## What the provider does
 
@@ -47,6 +49,15 @@ refuses to start it. Contract 26.8 drops that requirement.
   never dropped on their own, an index of a time-series collection is never
   changed, and a change MongoDB cannot make in place, such as another shape
   or another collection collation, is undecided rather than planned.
+- **Declaration.** The host evaluates HCL and hands the provider the blocks
+  it claims; the provider never parses HCL. See
+  [Declaring a schema](#declaring-a-schema).
+- **Planning.** Each change becomes one or more typed operations, ordered by
+  their dependencies. See [Planning and execution](#planning-and-execution).
+- **Execution.** Each rendered unit is one MongoDB command, sent once. A
+  unit is not atomic with the next, so a batch can stop part way.
+- **Export.** A live database encodes to the same blocks a schema declares,
+  and decoding the export gives back the inspected objects.
 
 ### Objects and payloads
 
@@ -75,9 +86,158 @@ independently.
 
 A collection's `validationLevel` is `off`, `moderate`, `strict` or
 `constraint`, and its `validationAction` is `warn`, `error` or `errorAndLog`.
-MongoDB 9.0 added `constraint` and `errorAndLog`; 8.0 refuses both. The
-comparison does not know the server's line, so planning against an 8.0 server
-must refuse them; that belongs to the planning slice.
+MongoDB 9.0 added `constraint` and `errorAndLog`; 8.0.40 refuses both with
+BadValue. Planning runs offline and does not know the server's line, so an
+operation that sets either carries a 9.0 precondition, and execution
+refuses it before sending anything when the server is older than 9.0 or its
+feature compatibility version is.
+
+## Declaring a schema
+
+A schema is a set of top-level blocks. The label is the object's name; a
+second label joins the first with a dot, as a collection name may hold one.
+A block names no database: the session's address does.
+
+```hcl
+mongodb_collection "users" {
+  validator         = <<-EOT
+    {"$jsonSchema": {"required": ["email"]}}
+  EOT
+  validation_level  = "strict"
+  validation_action = "error"
+
+  collation {
+    locale   = "en"
+    strength = 2
+  }
+}
+
+mongodb_index "email_1" {
+  collection = "users"
+  unique     = true
+
+  key {
+    path = "email"
+    kind = "ascending"
+  }
+}
+
+mongodb_view "adults" {
+  view_on  = "users"
+  pipeline = <<-EOT
+    [{"$match": {"age": {"$gte": {"$numberInt": "18"}}}}]
+  EOT
+}
+```
+
+| Block | Attributes | Children |
+| --- | --- | --- |
+| `mongodb_collection` | `validator`, `validation_level`, `validation_action`, `capped`, `size`, `max`, `expire_after_seconds`, `change_stream_pre_and_post_images`, `storage_engine`, `index_option_defaults` | `collation`, `clustered_index`, `timeseries` |
+| `mongodb_index` | `collection`, `unique`, `sparse`, `hidden`, `partial_filter`, `ttl_seconds`, `wildcard_projection`, `weights`, `default_language`, `language_override` | `key` (repeated, in order), `collation` |
+| `mongodb_view` | `view_on`, `pipeline` | `collation` |
+
+A `key` block takes a `path` and a `kind`: `ascending`, `descending`,
+`hashed`, `text`, `2dsphere`, `2d`, or `wildcard` on a `$**` path. Keys are
+blocks rather than a map because their order is the index's order.
+
+A document an attribute carries, `validator`, `partial_filter`,
+`wildcard_projection`, `weights`, `storage_engine`,
+`index_option_defaults` or `pipeline`, is canonical Extended JSON v2 text,
+read by the provider's own parser: a number names its BSON type, a key
+repeated at any depth is refused, and a pipeline keeps its stage order. A
+refused block is reported at its position in the source.
+
+**The target database.** The provider resolves the database context from
+the address without connecting: it is the URI path, as the session takes
+it. Declared objects name no database and bind to that one, and so do the
+names their views read. A schema therefore moves between databases
+unchanged, and decoding, comparing and planning need no credentials. A view
+may read another database through `$lookup`; the plan cannot know what
+such a view depends on, so it refuses to drop anything while one is
+declared.
+
+Export writes the same blocks, with documents as indented canonical
+Extended JSON. What no block declares is reported as a loss, not written:
+the `_id` index, which comes with its collection; a clustered index, which
+the collection's `clustered_index` block declares; and the indexes of a
+time-series collection, which the provider does not manage.
+
+## Planning and execution
+
+Each operation is one MongoDB command:
+
+| Operation | Command | Precondition checked before it is sent |
+| --- | --- | --- |
+| `createCollection`, `createView` | `create` | none; the server refuses an existing name |
+| `modifyCollection` | `collMod` | the collection's UUID, sent as `collectionUUID` |
+| `dropCollection` | `drop` | the collection's UUID |
+| `createIndex` | `createIndexes` | the collection's UUID, or that the collection the plan creates exists |
+| `modifyIndex` | `collMod` with `index` | the UUID and the index's key pattern |
+| `dropIndex` | `dropIndexes` | the UUID and the index's key pattern |
+| `modifyView` | `collMod` with `viewOn` and `pipeline` | the view's definition as the plan read it |
+| `dropView` | `drop` | the view's definition |
+
+There is no raw command. An operation validates its own body, so a unit
+cannot carry a command the planner would not write, and `admin`, `local`,
+`config`, `system.*` collections, time-series bucket collections and the
+`_id` index are refused.
+
+Planning rules:
+
+- collMod changes a validator, its level and action, the pre- and
+  post-images setting, a capped collection's size and max, and an index's
+  TTL and hidden flag in place. Removing a capped max is refused: collMod
+  stores 2147483647 for it.
+- A collection's collation, shape or time-series options never change by a
+  drop and a create; the change is refused with its reason. A collection is
+  dropped only when the host's policy approves the destructive change.
+- An index whose key pattern or a fixed option changes is replaced: it is
+  dropped and created again, so for a moment the collection has neither.
+  A rename is a drop and a create. On one collection, an index is dropped
+  before another of the same key pattern is created, since the server
+  refuses two that differ only by name, and created before one of another
+  key pattern is dropped.
+- A unique conversion is two steps, `prepareUnique` and then `unique`. If
+  documents share a key, the second step fails, and the index stays
+  prepared and refuses new duplicates.
+- Views depend on what they read through `viewOn`, `$lookup`,
+  `$graphLookup`, `$unionWith`, `$facet` and nested pipelines. A cycle, a
+  `$out` or a `$merge` at any depth, and dropping what a declared view reads
+  are refused.
+- The 9.0 `constraint` level is reached only from `strict` after
+  `prepareConstraintValidationLevel`, and under it the validator cannot
+  change. Raising a collection to it sets the other options and `strict`
+  first, then prepares, then sets the level. Changing its validator takes
+  four steps: lower to `strict`, change the validator, prepare, restore.
+  The first of them is destructive, because enforcement is weaker until the
+  last one runs.
+
+Effects use the SDK's vocabulary. Destructive: dropping a collection,
+creating a TTL index or shortening a TTL, lowering a capped limit, and the
+step that lowers the constraint level. Behavioral: creating a unique index,
+a validation change or the constraint preparation, the pre- and post-images
+setting, hiding an index or converting it to unique, dropping an index or a
+view, changing a view. Additive: creating a collection, a view or a plain index, and
+raising a capped limit.
+
+Outcomes:
+
+- Before the first command the provider refuses to change a mongos, a
+  FerretDB server (a `ferretdb` field in `buildInfo`), and an address whose
+  hosts are Amazon DocumentDB or Azure Cosmos DB. Inspection still works
+  there.
+- A stale precondition, or a server error that proves the command did
+  nothing, stops the batch: `NOT_APPLIED` when it is the first unit,
+  `PARTIAL` after others ran.
+- A network error, a timeout or a cancellation after the command left is
+  `UNKNOWN`, and so is a server error that does not prove the command did
+  nothing: an interruption, a step-down, a shutdown or a time limit. The
+  provider never sends a command twice, and the driver's adaptive retry is
+  off. Measured on 8.0.40 and 9.0.9: a canceled call closes the connection
+  and the server finishes an index build anyway; a deadline is sent as
+  `maxTimeMS`, and the server aborts the build.
+- A reason names the command and the object and never quotes the address,
+  a credential, a document or the driver's text.
 
 ## Use a build of your own
 
@@ -98,21 +258,19 @@ shasum -a 256 bin/ptah-plugin-mongodb
 }
 ```
 
-A host of contract 26.7 refuses the provider at the handshake, as described
-above. The SDK's conformance suite checks it as a host that requires
-inspection alone:
+The SDK's conformance suite checks the provider as a host that requires
+inspection, rendering and execution, its default:
 
 ```sh
-go run ptah.run/provider-sdk/cmd/ptah-provider-conformance@v0.51.0 \
+go run ptah.run/provider-sdk/cmd/ptah-provider-conformance@v0.52.0 \
   -executable bin/ptah-plugin-mongodb \
-  -provider-id github.com/stokaro/ptah-mongodb-plugin \
-  -require schema.inspect
+  -provider-id github.com/stokaro/ptah-mongodb-plugin
 ```
 
 ## Build and test
 
-The module pins the published SDK, `ptah.run/provider-sdk`, at v0.51.0, which
-speaks provider contract 26.7. It needs neither the Ptah source nor a local
+The module pins the published SDK, `ptah.run/provider-sdk`, at v0.52.0, which
+speaks provider contract 26.8. It needs neither the Ptah source nor a local
 SDK checkout and has no `replace` directive.
 
 ```sh
