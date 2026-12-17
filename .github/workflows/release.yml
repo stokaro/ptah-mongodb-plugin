@@ -1,0 +1,216 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  pull_request:
+    paths:
+      - ".goreleaser.yaml"
+      - ".github/workflows/release.yml"
+      - "cmd/**"
+      - "go.mod"
+      - "go.sum"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  goreleaser-check:
+    name: goreleaser-check
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      GOWORK: "off"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      # The gate: the provider built as the archive builds it, tested before
+      # anything is published. The conformance suite checks it against the
+      # contract as a strict host, offline, and the subprocess tests start this
+      # exact binary rather than a build of their own.
+      - name: Build the provider as the release does
+        run: |
+          set -euo pipefail
+          version="0.0.0-SNAPSHOT-$(git rev-parse --short HEAD)"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          fi
+          CGO_ENABLED=0 go build -trimpath \
+            -ldflags "-s -w -X github.com/stokaro/ptah-mongodb-plugin/internal/buildversion.linked=$version" \
+            -o bin/ptah-plugin-mongodb ./cmd/ptah-plugin-mongodb
+
+      # The suite's default -require is what Ptah at contract 26.7 requires of
+      # every provider: schema.inspect, schema.render, units.execute and
+      # sql.analyze. MongoDB renders and analyzes no SQL, so the provider lists
+      # only schema.inspect of the four, and the suite runs as a host that
+      # requires that one.
+      - name: Check the built provider against the contract
+        run: go run ptah.run/provider-sdk/cmd/ptah-provider-conformance -executable bin/ptah-plugin-mongodb -provider-id github.com/stokaro/ptah-mongodb-plugin -require schema.inspect
+
+      - name: Test the built provider
+        env:
+          PTAH_MONGODB_PROVIDER_BIN: ${{ github.workspace }}/bin/ptah-plugin-mongodb
+        run: go test -tags integration ./integration -run 'OfflineSubprocess' -count=1 -v -timeout 20m
+
+      - name: Check GoReleaser config
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: v2.18.3
+          args: check
+
+      - name: Build snapshot artifacts
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: v2.18.3
+          args: release --snapshot --clean
+
+      - name: Verify the checksum file
+        run: |
+          set -euo pipefail
+          cd dist
+          # Six archives and two documents. The documents are written outside
+          # dist, so they are checked from copies.
+          test "$(wc -l < checksums.txt)" -eq 8
+          cp ../.release/release-lines.json ../.release/ptah-provider.json .
+          sha256sum -c checksums.txt
+          # ptah-provider.json names exactly the archives GoReleaser wrote.
+          diff <(jq -r '.artifacts[].archive' ptah-provider.json | sort) \
+            <(ls ptah-plugin-mongodb_*.tar.gz ptah-plugin-mongodb_*.zip | sort)
+
+  release:
+    name: release
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      actions: read
+      contents: write
+    env:
+      GOWORK: "off"
+    steps:
+      # The live suites, the platform legs and the lint contract run in
+      # ci.yml, not here. A tag publishes only a commit whose push run of
+      # ci.yml passed, so those suites gate the release too; this step waits
+      # for that run while it is still going. A leg against Ptah's master
+      # may fail without failing the run, as ci.yml declares.
+      - name: Require the commit's CI run to pass
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          run=""
+          for _ in $(seq 1 10); do
+            run=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ci.yml --event push \
+              --commit "$GITHUB_SHA" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+            [[ -n "$run" ]] && break
+            sleep 30
+          done
+          if [[ -z "$run" ]]; then
+            echo "::error::ci.yml has no push run for $GITHUB_SHA. Tag a commit on master."
+            exit 1
+          fi
+          until state=$(gh run view "$run" --repo "$GITHUB_REPOSITORY" --json status,conclusion \
+              --jq '.status + " " + .conclusion') && [[ "$state" == completed* ]]; do
+            sleep 60
+          done
+          if [[ "$state" != "completed success" ]]; then
+            gh run view "$run" --repo "$GITHUB_REPOSITORY" --json jobs \
+              --jq '.jobs[] | select(.conclusion != "success" and .conclusion != "skipped") | "\(.conclusion) \(.name)"'
+            echo "::error::ci.yml run $run for $GITHUB_SHA ended ${state#completed }, not success."
+            exit 1
+          fi
+          echo "ci.yml run $run passed for $GITHUB_SHA."
+
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      # The gate: the provider built as the archive builds it, tested before
+      # anything is published. The conformance suite checks it against the
+      # contract as a strict host, offline, and the subprocess tests start this
+      # exact binary rather than a build of their own.
+      - name: Build the provider as the release does
+        run: |
+          set -euo pipefail
+          version="0.0.0-SNAPSHOT-$(git rev-parse --short HEAD)"
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          fi
+          CGO_ENABLED=0 go build -trimpath \
+            -ldflags "-s -w -X github.com/stokaro/ptah-mongodb-plugin/internal/buildversion.linked=$version" \
+            -o bin/ptah-plugin-mongodb ./cmd/ptah-plugin-mongodb
+
+      # The suite's default -require is what Ptah at contract 26.7 requires of
+      # every provider: schema.inspect, schema.render, units.execute and
+      # sql.analyze. MongoDB renders and analyzes no SQL, so the provider lists
+      # only schema.inspect of the four, and the suite runs as a host that
+      # requires that one.
+      - name: Check the built provider against the contract
+        run: go run ptah.run/provider-sdk/cmd/ptah-provider-conformance -executable bin/ptah-plugin-mongodb -provider-id github.com/stokaro/ptah-mongodb-plugin -require schema.inspect
+
+      - name: Test the built provider
+        env:
+          PTAH_MONGODB_PROVIDER_BIN: ${{ github.workspace }}/bin/ptah-plugin-mongodb
+        run: go test -tags integration ./integration -run 'OfflineSubprocess' -count=1 -v -timeout 20m
+
+      - name: Run GoReleaser
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: v2.18.3
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+  # A fresh installed-package check: the newest Ptah release installs the
+  # release this run published into an empty home, verifying the archive
+  # against the release's checksums.txt, and starts it to verify its identity
+  # and protocol. It runs after the publish, since it reads the published
+  # release; a failure says the release is not installable as the docs say.
+  fresh-install:
+    name: fresh install
+    needs: release
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Download the newest Ptah release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          mkdir -p "$RUNNER_TEMP/ptah"
+          gh release download --repo stokaro/ptah --pattern 'ptah_*_linux_amd64.tar.gz' --dir "$RUNNER_TEMP/ptah"
+          tar -xzf "$RUNNER_TEMP"/ptah/ptah_*_linux_amd64.tar.gz -C "$RUNNER_TEMP/ptah"
+          "$RUNNER_TEMP/ptah/ptah" version
+
+      - name: Install this release fresh and verify it
+        run: |
+          set -euo pipefail
+          export HOME="$RUNNER_TEMP/fresh-home"
+          unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME
+          mkdir -p "$HOME"
+          "$RUNNER_TEMP/ptah/ptah" providers install mongodb --version "${GITHUB_REF_NAME#v}"
+          "$RUNNER_TEMP/ptah/ptah" providers check --provider-engine mongodb
