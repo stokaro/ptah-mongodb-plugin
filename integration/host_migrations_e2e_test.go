@@ -393,8 +393,10 @@ func TestHostMigrationsLockContention(t *testing.T) {
 }
 
 // A unit whose outcome is unknown stops the migration with the provider's
-// reason. Status reports the migration unresolved and names the repair
-// command, a rerun is refused, and the unit's record stays for the operator.
+// reason. Status reports the migration unresolved with that reason and
+// names the repair command for its version, a rerun is refused, and the
+// unit's record stays for the operator. Which repair flags the hint names
+// is the host's decision, so the test reads the command up to the version.
 // An update of many documents that a validator stops is such a unit: the
 // server does not say how many it changed.
 func TestHostMigrationsUnknownOutcome(t *testing.T) {
@@ -426,7 +428,8 @@ func TestHostMigrationsUnknownOutcome(t *testing.T) {
 	c.Assert(status.code, qt.Equals, 0)
 	c.Assert(status.stdout, qt.Contains, "Dirty migration state detected")
 	c.Assert(status.stdout, qt.Contains, "Dirty Migration: version=1 state=pending direction=up applied=0/1")
-	c.Assert(status.stdout, qt.Contains, "'ptah migrations repair --version 1 --force'")
+	c.Assert(status.stdout, qt.Contains, "its record stays in ptah.checkpoints, and a rerun is refused until an operator checks what it changed and deletes the record")
+	c.Assert(status.stdout, qt.Contains, "'ptah migrations repair --version 1 ")
 
 	rerun := h.run(c, h.migrations("up", address, "migrations", "--allow-destructive")...)
 
@@ -438,14 +441,18 @@ func TestHostMigrationsUnknownOutcome(t *testing.T) {
 
 // The lint of migrations reads SQL. A directory of mongodb.json files is
 // refused by name, with or without a dev database, and never read as empty.
+// The test reads the host's reason and the names it lists, not the clause
+// between them, which the host words.
 func TestHostMigrationsLintRefused(t *testing.T) {
 	c := testcheck.New(t)
 	server := liveServer(c)
 	database, address := server.freshDatabase(c)
 	h := newCLI(c)
 	h.writeMigration(c, "migrations", "plans", plansUp, plansDown)
-	refusal := "no *.sql migration files found: lint reads SQL migrations, and the directory holds migrations of a native format only: " +
-		"0000000001_plans.down.mongodb.json, 0000000001_plans.up.mongodb.json"
+	const (
+		reason = "lint reads SQL migrations"
+		names  = ": 0000000001_plans.down.mongodb.json, 0000000001_plans.up.mongodb.json"
+	)
 	for _, test := range []struct {
 		name string
 		args []string
@@ -459,7 +466,8 @@ func TestHostMigrationsLintRefused(t *testing.T) {
 			lint := h.run(c, append(append([]string{"migrations", "lint", "--dir", h.path("migrations")}, test.args...), h.provider()...)...)
 
 			c.Assert(lint.code, qt.Not(qt.Equals), 0)
-			c.Assert(lint.stderr, qt.Contains, refusal)
+			c.Assert(lint.stderr, qt.Contains, reason)
+			c.Assert(lint.stderr, qt.Contains, names)
 		})
 	}
 	c.Assert(server.collections(c, database), qt.HasLen, 0)
