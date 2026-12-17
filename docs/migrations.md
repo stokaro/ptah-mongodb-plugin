@@ -239,10 +239,13 @@ first unit that finds another definition is `NOT_APPLIED`, and nothing after
 it runs. The command still carries the UUID the provider read just before
 it.
 
-The provider writes the units of a file without the UUID, and refuses an
-operation that would then check nothing; a refusal names the unit, and Ptah
-writes no file. Otherwise it writes a unit only when the unit reads back
-unchanged. A document operation is never generated: a schema difference says
+When Ptah writes a migration file, it asks the provider for the file's units
+in the file form, and the provider renders each operation without the UUID.
+An operation that would then check nothing is refused by name, and Ptah
+writes no file. The provider writes each unit as Ptah hands it over, and only
+when the unit reads back unchanged. A unit that still expects a UUID, such as
+one Ptah rendered for `ptah schema apply`, is refused by name rather than
+written without it. A document operation is never generated: a schema difference says
 nothing about how documents should change, so you write those units yourself,
 in the same file or in one of their own. After you edit a file, rewrite
 `ptah.sum` with `ptah migrations hash`.

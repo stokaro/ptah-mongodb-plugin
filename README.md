@@ -12,9 +12,11 @@ MongoDB operations with their effects, rendered as native units and executed,
 and a live database exports back to HCL. For versioned migrations it keeps the
 history and the lock in the target database, reads and writes migration files
 in its own format, `mongodb.json`, and runs the document operations they hold.
-It needs a host of provider contract 26.8 or later, which carries the HCL
-NUMBER attribute that `size`, `max` and `ttl_seconds` use, and engine-declared
-migration formats. MongoDB is not a SQL engine, so the provider lists no
+It needs a host of provider contract 26.9 or later, which carries the HCL
+NUMBER attribute that `size`, `max` and `ttl_seconds` use, engine-declared
+migration formats, and the FILE form of Render, in which the provider writes
+the units of a migration file without the collection UUIDs of the planned
+database. MongoDB is not a SQL engine, so the provider lists no
 `sql.analyze`.
 
 ## Documentation

@@ -59,9 +59,11 @@ Then check that Ptah starts it and that the two speak a common contract:
 ptah providers check --provider-engine mongodb --json
 ```
 
-A release needs a Ptah that speaks provider contract 26.8 or a later 26.x.
+A release needs a Ptah that speaks provider contract 26.9 or a later 26.x.
 Contract 26.8 adds the HCL number attributes this provider claims and the
-migration formats an engine declares. The
+migration formats an engine declares, and contract 26.9 the file form, in
+which the provider renders the units of a migration file without the
+collection UUIDs of the database Ptah read. The
 [Configure the MongoDB provider](https://docs.ptah.run/edge/extend/providers/mongodb/)
 page covers a chosen version, a build of your own selected through a manifest,
 and the refusal Ptah prints when the provider is missing. Ptah holds no MongoDB
