@@ -100,12 +100,12 @@ func sumNames(sum string) []string {
 // migrationNames matches the names migrations generate writes for a
 // migration named init: a version, the name, the direction and the
 // provider's format, the down file first.
-const migrationNames = `\[\d+_init\.down\.mongodb\.json \d+_init\.up\.mongodb\.json ptah\.sum\]`
+const migrationNames = `\[\d+_init\.down\.mongodb\.json \d+_init\.up\.mongodb\.json\]`
 
 // A user generates a migration from an HCL file: Ptah writes an up and a
-// down file in the provider's mongodb.json format and a ptah.sum that
-// covers both. The migration applies the declaration, status reports it
-// applied, and down reverts it.
+// down file in the provider's mongodb.json format, and migrations hash
+// writes a ptah.sum that covers both. The migration applies the
+// declaration, status reports it applied, and down reverts it.
 func TestHostMigrationsGenerate(t *testing.T) {
 	c := testcheck.New(t)
 	server := liveServer(c)
@@ -124,7 +124,11 @@ func TestHostMigrationsGenerate(t *testing.T) {
 		names = append(names, entry.Name())
 	}
 	c.Assert(fmt.Sprint(names), qt.Matches, migrationNames)
-	c.Assert(sumNames(h.read(c, "migrations/ptah.sum")), qt.DeepEquals, names[:2])
+
+	hashed := h.run(c, "migrations", "hash", "--dir", h.path("migrations"))
+
+	c.Assert(hashed.code, qt.Equals, 0)
+	c.Assert(sumNames(h.read(c, "migrations/ptah.sum")), qt.DeepEquals, names)
 	c.Assert(h.read(c, "migrations/"+names[1]), qt.Contains, `"op":"native"`)
 	c.Assert(server.namespaces(c, database), qt.HasLen, 0)
 
@@ -144,6 +148,62 @@ func TestHostMigrationsGenerate(t *testing.T) {
 
 	c.Assert(down.code, qt.Equals, 0)
 	c.Assert(server.namespaces(c, database), qt.HasLen, 0)
+	c.Assert(server.revisions(c, database), qt.HasLen, 0)
+}
+
+// hostStart is what two databases hold before a migration generated
+// against one of them runs on the other: users as hostSchema declares it,
+// email_1 not yet unique, and adults reading every user.
+var (
+	hostStart = []declaration{
+		{kind: model.KindCollection, name: "users", doc: `{"validator":{"$jsonSchema":{"required":["email"]}},"validationLevel":"strict","validationAction":"error"}`},
+		{kind: model.KindIndex, collection: "users", name: "email_1", doc: `{"key":{"email":{"$numberInt":"1"}}}`},
+		{kind: model.KindView, name: "adults", doc: `{"viewOn":"users","pipeline":[]}`},
+	}
+	hostStartObjects = []string{
+		`collection users {"validator":{"$jsonSchema":{"required":["email"]}},"validationLevel":"strict","validationAction":"error"}`,
+		`view adults {"viewOn":"users","pipeline":[]}`,
+	}
+	hostStartUsersIndexes = []string{
+		`{"v":{"$numberInt":"2"},"key":{"_id":{"$numberInt":"1"}},"name":"_id_"}`,
+		`{"v":{"$numberInt":"2"},"key":{"email":{"$numberInt":"1"}},"name":"email_1"}`,
+	}
+)
+
+// A migration generated against one database runs on another that holds
+// the same objects under collection UUIDs of its own: up leaves the
+// declaration, down leaves the starting point, and the database it was
+// generated against is not changed.
+func TestHostMigrationsGeneratedForAnotherDatabase(t *testing.T) {
+	c := testcheck.New(t)
+	server := liveServer(c)
+	generatedFrom, fromAddress := server.freshDatabase(c)
+	database, address := server.freshDatabase(c)
+	for _, d := range hostStart {
+		server.must(c, generatedFrom, d.command(c))
+		server.must(c, database, d.command(c))
+	}
+	h := newCLI(c)
+	h.write(c, "schema.hcl", hostSchema)
+	generated := h.run(c, append([]string{"migrations", "generate", "--db-url", fromAddress, "--schema-file", h.path("schema.hcl"),
+		"--migrations-dir", h.path("migrations"), "--name", "init"}, h.provider()...)...)
+	c.Assert(generated.code, qt.Equals, 0)
+	hashed := h.run(c, "migrations", "hash", "--dir", h.path("migrations"))
+	c.Assert(hashed.code, qt.Equals, 0)
+
+	up := h.run(c, h.migrations("up", address, "migrations", "--allow-destructive")...)
+
+	c.Assert(up.code, qt.Equals, 0)
+	c.Assert(server.namespaces(c, database), qt.DeepEquals, hostSchemaObjects)
+	c.Assert(server.indexSpecs(c, database, "users"), qt.DeepEquals, hostUsersIndexes)
+	c.Assert(server.indexSpecs(c, database, "sessions"), qt.DeepEquals, hostSessionsIndexes)
+	c.Assert(server.namespaces(c, generatedFrom), qt.DeepEquals, hostStartObjects)
+
+	down := h.run(c, h.migrations("down", address, "migrations", "--limit", "1", "--confirm")...)
+
+	c.Assert(down.code, qt.Equals, 0)
+	c.Assert(server.namespaces(c, database), qt.DeepEquals, hostStartObjects)
+	c.Assert(server.indexSpecs(c, database, "users"), qt.DeepEquals, hostStartUsersIndexes)
 	c.Assert(server.revisions(c, database), qt.HasLen, 0)
 }
 
