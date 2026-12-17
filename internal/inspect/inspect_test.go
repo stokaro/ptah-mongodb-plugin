@@ -67,10 +67,11 @@ type catalog struct {
 	collectionsErr error
 	indexesErr     map[string]error
 	// failAt fails that listCollections batch, counted from 1; zero means
-	// never.
-	failAt int
-	cancel context.CancelFunc
-	closed int
+	// never. indexFailAt does the same for a collection's listIndexes.
+	failAt      int
+	indexFailAt map[string]int
+	cancel      context.CancelFunc
+	closed      int
 }
 
 func (cat *catalog) ListCollections(_ context.Context, batch int32) (inspect.Cursor, error) {
@@ -84,7 +85,7 @@ func (cat *catalog) ListIndexes(_ context.Context, collection string, batch int3
 	if err := cat.indexesErr[collection]; err != nil {
 		return nil, err
 	}
-	return &cursor{docs: cat.indexes[collection], batch: int(batch), closed: &cat.closed}, nil
+	return &cursor{docs: cat.indexes[collection], batch: int(batch), failAt: cat.indexFailAt[collection], cancel: cat.cancel, closed: &cat.closed}, nil
 }
 
 func doc(c *qt.C, text string) bson.Raw {
@@ -228,6 +229,42 @@ func TestRead_FailurePath(t *testing.T) {
 			c.Assert(err, qt.ErrorIs, test.want)
 			c.Assert(snapshot, qt.DeepEquals, inspect.Snapshot{})
 			c.Assert(cat.closed, qt.Equals, 1)
+		})
+	}
+}
+
+// A listIndexes cursor that fails in a later batch, or a cancellation
+// between its batches, is an error too: the collections and indexes already
+// read never pass for the whole database.
+func TestRead_FailedIndexes(t *testing.T) {
+	for _, test := range []struct {
+		name   string
+		failAt int
+		cancel bool
+		want   error
+	}{
+		{"a failed first batch", 1, false, errBatch},
+		{"a failed second batch", 2, false, errBatch},
+		{"a cancellation between batches", 2, true, context.Canceled},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := testcheck.New(t)
+			ctx, cancel := context.WithCancel(c.Context())
+			defer cancel()
+			cat := &catalog{indexes: make(map[string][]bson.Raw), indexFailAt: map[string]int{"c1": test.failAt}}
+			for i := range 3 {
+				name := fmt.Sprintf("c%d", i)
+				cat.collections = append(cat.collections, collectionEntry(c, name, `{}`))
+				cat.indexes[name] = []bson.Raw{idIndex(c), doc(c, `{"v":{"$numberInt":"2"},"key":{"a":{"$numberInt":"1"}},"name":"a_1"}`),
+					doc(c, `{"v":{"$numberInt":"2"},"key":{"b":{"$numberInt":"1"}},"name":"b_1"}`)}
+			}
+			cat.cancel = map[bool]context.CancelFunc{true: cancel}[test.cancel]
+
+			snapshot, err := inspect.Read(ctx, cat, "app", limits)
+
+			c.Assert(err, qt.ErrorIs, test.want)
+			c.Assert(snapshot, qt.DeepEquals, inspect.Snapshot{})
+			c.Assert(cat.closed, qt.Equals, 3)
 		})
 	}
 }
