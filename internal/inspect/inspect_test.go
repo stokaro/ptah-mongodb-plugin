@@ -297,7 +297,8 @@ func TestRead_Unexpected(t *testing.T) {
 
 // A collection of a storage name that carries the provider's layout is
 // reserved, and its indexes are not read. One without the layout, or a
-// view of such a name, is an ordinary object.
+// view of such a name, is not described: the provider reads it neither as
+// its state nor as a schema object, so no plan changes or drops it.
 func TestRead_Reserved(t *testing.T) {
 	c := testcheck.New(t)
 	history := `{"validator":{"$jsonSchema":{"title":"ptah.run/mongodb history layout 1","bsonType":"object"}},"validationLevel":"strict","validationAction":"error"}`
@@ -315,9 +316,39 @@ func TestRead_Reserved(t *testing.T) {
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(snapshot.Reserved, qt.DeepEquals, []inspect.Reserved{{Name: "ptah.history", Purpose: model.HistoryStorage}})
-	c.Assert(subjects(snapshot), qt.DeepEquals, []string{
-		`collection "ptah.checkpoints" in database "app"`, `index "_id_" on collection "ptah.checkpoints" in database "app"`, `view "ptah.locks" in database "app"`,
+	c.Assert(subjects(snapshot), qt.HasLen, 0)
+	c.Assert(snapshot.Unrepresentable, qt.DeepEquals, []inspect.Unrepresentable{
+		{Subject: model.Subject{Kind: model.KindCollection, Database: "app", Name: "ptah.checkpoints"}, Reason: foreignStorage},
+		{Subject: model.Subject{Kind: model.KindView, Database: "app", Name: "ptah.locks"}, Reason: foreignStorage},
 	})
+	c.Assert(snapshot.IndexesUnread, qt.HasLen, 0)
+}
+
+const foreignStorage = "the name is one the provider keeps its migration state under, and the object lacks the provider's layout; " +
+	"rename it to use migrations on this database"
+
+// A collection that uses Queryable Encryption is not described, and its
+// indexes are not read: the client that holds the keys owns its encryption
+// schema, so no plan changes or drops it.
+func TestRead_QueryableEncryption(t *testing.T) {
+	c := testcheck.New(t)
+	cat := &catalog{
+		collections: []bson.Raw{
+			collectionEntry(c, "patients", `{"encryptedFields":{"escCollection":"enxcol_.patients.esc","ecocCollection":"enxcol_.patients.ecoc",`+
+				`"fields":[{"keyId":{"$binary":{"base64":"ASNFZ4mrze8BI0VniavN7w==","subType":"04"}},"path":"ssn","bsonType":"string","queries":[{"queryType":"equality"}]}]}}`),
+			collectionEntry(c, "users", `{}`),
+		},
+		indexes: map[string][]bson.Raw{"patients": {idIndex(c)}, "users": {idIndex(c)}},
+	}
+
+	snapshot, err := inspect.Read(c.Context(), cat, "app", limits)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(subjects(snapshot), qt.DeepEquals, []string{`collection "users" in database "app"`, `index "_id_" on collection "users" in database "app"`})
+	c.Assert(snapshot.Unrepresentable, qt.DeepEquals, []inspect.Unrepresentable{{
+		Subject: model.Subject{Kind: model.KindCollection, Database: "app", Name: "patients"},
+		Reason:  "the collection uses Queryable Encryption (encryptedFields), which the provider does not model; it is never changed or dropped",
+	}})
 }
 
 // The layout is the validator's title and the collection's type together.

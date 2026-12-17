@@ -99,8 +99,10 @@ type Snapshot struct {
 	// by kind, then collection, then name.
 	Records []Record
 	// Unrepresentable are the objects found and not described: collections
-	// MongoDB owns and catalog entries of a shape the provider does not
-	// read. Ordered like Records.
+	// MongoDB owns, Queryable Encryption collections, collections under a
+	// storage name without the provider's layout, and catalog entries of a
+	// shape the provider does not read. Their indexes are not read.
+	// Ordered like Records.
 	Unrepresentable []Unrepresentable
 	// CollectionsUnread reports that listCollections was refused for lack
 	// of privilege: nothing is known about the database's collections,
@@ -223,8 +225,16 @@ func (s *Snapshot) addCollection(entry bson.Raw) (string, bool, error) {
 	if !ok {
 		options = bson.Raw{5, 0, 0, 0, 0}
 	}
-	if purpose := model.StorageCollection(name); purpose != model.NoStorage && OwnStorage(purpose, kind, options) {
+	if purpose := model.StorageCollection(name); purpose != model.NoStorage {
+		if !OwnStorage(purpose, kind, options) {
+			s.unrepresentable(subject, foreignStorage)
+			return name, false, nil
+		}
 		s.Reserved = append(s.Reserved, Reserved{Name: name, Purpose: purpose})
+		return name, false, nil
+	}
+	if _, encrypted := options.Lookup("encryptedFields").DocumentOK(); encrypted {
+		s.unrepresentable(subject, queryableEncryption)
 		return name, false, nil
 	}
 	var payload []byte
@@ -264,6 +274,23 @@ func (s *Snapshot) addCollection(entry bson.Raw) (string, bool, error) {
 	return name, kind != "view", nil
 }
 
+// The reasons a collection is found and not described for what it holds
+// rather than for its shape.
+const (
+	// foreignStorage is a collection under a name the provider keeps its
+	// migration state in, without the layout the provider creates it with.
+	// The provider neither reads it as its state nor manages it as a
+	// collection: a plan that could drop it would drop data the provider
+	// did not write, and migrations refuse to use it as state.
+	foreignStorage = "the name is one the provider keeps its migration state under, and the object lacks the provider's layout; " +
+		"rename it to use migrations on this database"
+	// queryableEncryption is a collection with encryptedFields. Its
+	// encryption schema and the state collections beside it are written by
+	// a client that holds the keys, so the provider never changes or drops
+	// it.
+	queryableEncryption = "the collection uses Queryable Encryption (encryptedFields), which the provider does not model; it is never changed or dropped"
+)
+
 func (s *Snapshot) addIndex(collection string, spec bson.Raw) error {
 	if err := codec.Check(spec, codec.Payload); err != nil {
 		return fmt.Errorf("%w: %w", ErrUnexpected, err)
@@ -293,8 +320,8 @@ func (s *Snapshot) unrepresentable(subject model.Subject, reason string) {
 // OwnStorage reports whether a listCollections entry of a storage name, its
 // type and options, is a collection the provider created for purpose: a
 // collection whose validator carries the provider's layout. A collection of
-// that name without it is an ordinary collection, which the provider
-// neither reads nor writes as its storage.
+// that name without it is found and not described: the provider neither
+// reads nor writes it as its storage, and no plan changes or drops it.
 func OwnStorage(purpose model.StoragePurpose, kind string, options bson.Raw) bool {
 	title, _ := options.Lookup("validator", "$jsonSchema", "title").StringValueOK()
 	return kind == "collection" && title == model.StorageLayout(purpose)

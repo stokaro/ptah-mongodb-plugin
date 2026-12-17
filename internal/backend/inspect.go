@@ -2,6 +2,7 @@ package backend
 
 import (
 	"context"
+	"slices"
 
 	"google.golang.org/grpc/codes"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
@@ -94,6 +95,15 @@ func Schema(snapshot inspect.Snapshot) *protocol.Schema {
 	}
 	for _, found := range snapshot.Unrepresentable {
 		coverage.Subjects = append(coverage.Subjects, subjectCoverage(found.Subject, unknown(protocol.ModelKnowledge_UNREPRESENTABLE, found.Reason)))
+		if found.Subject.Kind == model.KindCollection {
+			// Inspection does not read the indexes of a collection it does
+			// not describe, so a plan neither creates nor drops one there.
+			indexes := coverage.Kinds[slices.Index(model.ObjectKinds, model.KindIndex)]
+			indexes.Regions = append(indexes.Regions, &protocol.ModelNamespaceKnowledge{
+				Scope:     &protocol.ModelNamespace{Database: database, PathPrefix: []*protocol.NamespaceComponent{{Source: found.Subject.Name, Normalized: found.Subject.Name}}},
+				Knowledge: unknown(protocol.ModelKnowledge_UNINSPECTED, "the collection is not described: "+found.Reason),
+			})
+		}
 	}
 	for _, reserved := range snapshot.Reserved {
 		reserve(schema, snapshot.Database, reserved)

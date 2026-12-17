@@ -1,6 +1,7 @@
 package backend_test
 
 import (
+	"strings"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -97,10 +98,13 @@ func TestSchema(t *testing.T) {
 		states = append(states, subject.GetSubject().GetName()+" "+subject.GetKnowledge().GetState().String())
 	}
 	c.Assert(states, qt.DeepEquals, []string{"users COMPLETE", "email_1 COMPLETE", "system.views UNREPRESENTABLE"})
-	index := schema.GetCoverage().GetKinds()[2]
-	c.Assert(index.GetRegions(), qt.HasLen, 2)
-	c.Assert(index.GetRegions()[1].GetScope().GetPathPrefix()[0].GetSource(), qt.Equals, "secret")
-	c.Assert(index.GetRegions()[1].GetKnowledge().GetState(), qt.Equals, protocol.ModelKnowledge_UNINSPECTED)
+	// The indexes of a collection the server refused to list, and of one
+	// the reply does not describe, are not known.
+	var regions []string
+	for _, region := range schema.GetCoverage().GetKinds()[2].GetRegions() {
+		regions = append(regions, partSource(region.GetScope().GetPathPrefix())+" "+region.GetKnowledge().GetState().String())
+	}
+	c.Assert(regions, qt.DeepEquals, []string{" COMPLETE", "secret UNINSPECTED", "system.views UNINSPECTED"})
 
 	request := &protocol.InspectRequest{SessionId: "s"}
 	batch, err := provider.InspectionValues(description, request, schema)
@@ -108,6 +112,15 @@ func TestSchema(t *testing.T) {
 	normalized, err := backend.New().NormalizeValues(c.Context(), batch)
 	c.Assert(err, qt.IsNil)
 	c.Assert(provider.ValidateNormalizedInspection(description, request, schema, normalized), qt.IsNil)
+}
+
+// partSource joins the source spelling of a path.
+func partSource(parts []*protocol.NamespaceComponent) string {
+	var out []string
+	for _, part := range parts {
+		out = append(out, part.GetSource())
+	}
+	return strings.Join(out, ".")
 }
 
 // The provider's storage collections are reserved objects: a collection or
