@@ -64,7 +64,7 @@ holds the offline calls it sends, each answered or refused as the file says,
 the model identities of earlier releases, and the changes of the live part:
 
 ```sh
-go run ptah.run/provider-sdk/cmd/ptah-provider-conformance@v0.52.0 \
+go run ptah.run/provider-sdk/cmd/ptah-provider-conformance@v0.53.0 \
   -executable bin/ptah-plugin-mongodb \
   -provider-id github.com/stokaro/ptah-mongodb-plugin \
   -fixtures conformance/fixtures.json
@@ -82,8 +82,8 @@ provider's own.
 
 ## Build and test
 
-The module pins the published SDK, `ptah.run/provider-sdk`, at v0.52.0, which
-speaks provider contract 26.8. It needs neither the Ptah source nor a local
+The module pins the published SDK, `ptah.run/provider-sdk`, at v0.53.0, which
+speaks provider contract 26.9. It needs neither the Ptah source nor a local
 SDK checkout and has no `replace` directive.
 
 ```sh

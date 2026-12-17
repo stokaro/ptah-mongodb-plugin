@@ -40,7 +40,7 @@ jobs:
         env:
           PTAH_CONFORMANCE_CREDENTIAL_ADDRESS: mongodb://conformance:ptah-conformance-canary-3f9c1a@127.0.0.1:1/app
         run: >-
-          go run ptah.run/provider-sdk/cmd/ptah-provider-conformance@v0.52.0
+          go run ptah.run/provider-sdk/cmd/ptah-provider-conformance@v0.53.0
           -executable bin/ptah-plugin-mongodb -provider-id github.com/stokaro/ptah-mongodb-plugin
           -fixtures conformance/fixtures.json
   # The host's lint contract: qtlint, nolintguard and golangci-lint over both
