@@ -1,0 +1,129 @@
+# AGENTS.md
+
+This repository provides Ptah's executable provider for MongoDB. Build,
+test, and release procedures live in the [README](README.md#build-and-test).
+
+## Code and tests
+
+- The provider follows the test conventions of
+  [Ptah's AGENTS.md](https://github.com/stokaro/ptah/blob/master/AGENTS.md):
+  declarative tests with no `if`, `switch` or `goto` in a test function;
+  quicktest as `qt` through `testcheck.New(t)`; `t.Run`, never `c.Run`;
+  separate happy-path and failure-path tests; black-box tests, with a
+  white-box test only in `*_internal_test.go` that says why on its first
+  line; no checker or `func(*qt.C)` in a table row. `make lint` enforces
+  most of it.
+- A test that needs a MongoDB server lives under `integration/`, carries
+  `//go:build integration`, and reads the server from the
+  `PTAH_MONGODB_TEST_*` variables the README lists. It never skips: an
+  absent variable fails it, and `scripts/run-live-tests.sh` fails a run in
+  which a test skipped.
+- A rule about what the server stores or accepts states the lines it was
+  measured on, and a live test holds it on each line CI runs. MongoDB writes
+  defaults into what it reports; normalize only a difference measured to be
+  the same object on the server, never one that only looks alike.
+- No reason or error the provider returns quotes an address, a credential, a
+  value from a document or the driver's own text.
+
+## PR and issue writing
+
+- Write PR and issue titles in plain American English. Name the concrete
+  problem or intended result using familiar words. Follow the repository's
+  title convention, but do not make readers decode internal component
+  names, unexplained acronyms, or abstract architecture terms to understand
+  the purpose. Do not add tool signatures or generated-with footers.
+- Start every PR with the template's `Summary`, before `Goal and motivation`.
+  In a short paragraph, usually two to four sentences, explain who or what
+  is affected, what is wrong, missing, or unnecessarily difficult, and why
+  it matters.
+  Assume the reader knows what the project does but has not followed this
+  work. Keep architecture and implementation details in later sections.
+- Start every issue with the same kind of plain-English introduction,
+  including issues created through a CLI or API. With an issue form, put
+  this explanation in the first description field. Follow it with the
+  evidence, reproduction steps, expected behavior, constraints, or proposal
+  relevant to that issue.
+- For maintenance, documentation, and internal changes, explain the
+  concrete problem for contributors or maintainers. Do not invent an
+  effect on end users, an incident, or a benefit that the evidence does
+  not establish.
+- Before publishing, read the title and opening without the rest of the
+  description. They must explain the problem and why it matters without
+  requiring the reader to inspect code, follow links, or reconstruct the
+  investigation. Explain unfamiliar terms where they first appear.
+- When updating a PR or issue, read its current title and description
+  first. Keep the title and introduction accurate as the scope changes.
+
+## Pull request descriptions
+
+### Purpose and scope
+
+- Read and follow `.github/pull_request_template.md`, including when
+  creating or updating a PR through a CLI or API. Keep its headings and
+  remove drafting comments and unused optional content.
+- Establish the problem, motivation, goal, and observable conditions for
+  success from the request, issue, discussion, and supporting evidence.
+  Do not invent user impact, urgency, performance gains, or security
+  benefits. Ask for clarification when missing information materially
+  changes the goal, scope, acceptable risk, or completion criteria.
+- Use `Summary` for the plain-English problem and its consequence,
+  `Goal and motivation` for the intended improvement and its supported
+  rationale, and `Expected outcome` for observable success conditions,
+  scope, and limitations. Add information in each section instead of
+  retelling the same explanation.
+- For a bug fix, explain the established cause. Distinguish observations,
+  conclusions drawn from code, and hypotheses.
+- Distinguish delivered outcomes from proposals and deferred work, and
+  expected benefits from measured results. Explain non-obvious decisions
+  and include implementation details when they help assess correctness,
+  risk, or use. Avoid file inventories, commit histories, and repeated
+  summaries.
+- Keep the essential explanation in the PR. Link issues that define its
+  scope, required companion changes, and relevant remaining work.
+  Use closing keywords only when the PR fully resolves an issue.
+
+### Evidence and maintenance
+
+- Connect validation to the expected outcomes and material risks. Report
+  the observed results and which success conditions remain unverified.
+  Do not present lint, compilation, skipped checks, or planned work as
+  proof of behavior they do not verify.
+- State the engines, versions, platforms, or component combinations
+  actually exercised when they affect the claim. Provide manual steps
+  only where they add useful verification.
+- Before publishing, inspect the complete diff from the actual base
+  branch to the current head.
+- After substantive changes, revise the description for the complete
+  current PR. Update the goal, outcomes, scope, risks, dependencies, and
+  validation claims; replace stale text instead of appending a development
+  diary.
+- Keep the description proportional to the change. Put essential results,
+  material risks, and remaining uncertainty in the main text. Link or
+  collapse lengthy supporting evidence.
+- Follow all repository-specific testing, documentation, safety, and
+  compatibility requirements alongside this description standard.
+
+The shared wording of these sections and the PR template is maintained in
+[`stokaro/ptah`](https://github.com/stokaro/ptah). Keep copies aligned across
+Ptah repositories; put repository-specific additions in a separate section.
+
+## Provider-specific PR details
+
+- For a protocol or capability change, identify the affected contract or
+  negotiated feature and the minimum host it needs. Keep the SDK dependency,
+  startup contract, and feature requirements distinct.
+- State which provider and Ptah host builds and which MongoDB servers
+  (version, featureCompatibilityVersion, topology, authentication) exercised
+  the changed behavior. Distinguish offline tests, live tests and
+  host-driven tests. A result on a self-managed server alone does not
+  establish MongoDB Atlas behavior.
+- For changes that affect stored data or schema execution, describe relevant
+  partial-application, transaction, locking, or recovery implications and what
+  was read back from the database. Identify any required companion host change.
+- Disclose host-driven checks skipped because the required binaries were not
+  supplied. Follow the [build and test](README.md#build-and-test) procedure,
+  including its draft-only `.github/host-ref` rule: remove that file before
+  a PR leaves draft. A run against an unmerged host ref establishes behavior
+  for that ref, not support in a released host.
+- Use the existing [release procedure](README.md#releases) for changes that
+  affect packaged artifacts.
