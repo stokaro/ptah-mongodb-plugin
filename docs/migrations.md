@@ -93,20 +93,21 @@ The plan orders the operations by their dependencies:
   An index rename is a drop and a create. An index is dropped before another
   of its key pattern is created, since the server refuses two that differ only
   by name.
-- Only an index is replaced. A collection's drop takes its indexes with it, so
-  the plan never replaces a collection or a view: a difference `collMod`
-  cannot make, such as a collation, is undecided, and the plan refuses it.
+- Only an index is replaced. A collection's drop takes its indexes, so a
+  collection or view difference `collMod` cannot make, such as a collation, is
+  undecided and refused.
 - A unique conversion is two steps, `prepareUnique` and then `unique`. When
   documents share a key, the second step fails; the index stays prepared and
   refuses new duplicates until they are resolved.
 - The 9.0 `constraint` level is reached only from `strict` after
   `prepareConstraintValidationLevel`, and under it the validator cannot
-  change. Changing its validator takes four steps: lower to `strict`, change
-  the validator, prepare, restore `constraint`. Enforcement is weaker until
-  the last step runs, so the first step is destructive. When a document fails
-  the new validator, the last step is refused and the outcome is `PARTIAL`:
-  the collection stays `strict`, prepared, with the new validator. Correct the
-  documents and plan again.
+  change, so a validator change takes four steps: lower to `strict`, change
+  the validator, prepare, restore `constraint`. Until the last step,
+  enforcement is weaker, so the first step is destructive. When a document
+  fails the new validator, the last step is refused and the outcome is
+  `PARTIAL`: the collection stays `strict`, prepared, with the new validator,
+  and the feature compatibility version cannot be lowered to 8.0 until the
+  documents are corrected and the plan runs again.
 - A unit that needs 9.0, for `constraint`, `errorAndLog` or the constraint
   preparation, is refused before its batch sends a command when the server or
   its feature compatibility version is older.
