@@ -6,6 +6,13 @@ name: Documentation
 # site. A page removed or renamed here is reported, not failed: only Ptah can
 # add the redirect its old address needs.
 #
+# The job cannot pass until Ptah declares this provider: the import refuses an
+# engine that docs/site/scripts/data/provider-docs.json in stokaro/ptah does not
+# list, and a provider without its host page there. Ptah adds both when it
+# declares the first release of this provider; until then the job fails at the
+# import step, and docs/README.md says how to run the checks against a local
+# declaration.
+#
 # The job reads docs/ and nothing else here, and it builds the whole site, so it
 # runs when docs/ or this file changes. A change on Ptah's side is checked by
 # Ptah's own Docs workflow, which imports the declared pages on every run. A
