@@ -93,14 +93,56 @@ type sides struct {
 
 func run(c *qt.C, s sides) (*protocol.ComparedModels, error) {
 	c.Helper()
-	request := &protocol.CompareModelsRequest{
+	return compare.Comparer{ProviderID: "example.org/mongodb"}.Compare(request(c, s))
+}
+
+func request(c *qt.C, s sides) *protocol.CompareModelsRequest {
+	c.Helper()
+	return &protocol.CompareModelsRequest{
 		Engine: model.Engine, ComparisonId: "objects", Kinds: model.ObjectKinds, Exclusions: s.exclusions, DatabasePath: database,
 		Desired: &protocol.ComparisonState{Representation: protocol.ValueInput_DESIRED, Records: records(c, s.desired, false),
 			Coverage: coverage(protocol.ValueInput_DESIRED, s.desiredKnown)},
 		Current: &protocol.ComparisonState{Representation: protocol.ValueInput_OBSERVED, Records: records(c, s.current, true),
 			Coverage: coverage(protocol.ValueInput_OBSERVED, s.currentKnown)},
 	}
-	return compare.Comparer{ProviderID: "example.org/mongodb"}.Compare(request)
+}
+
+// The spellings below rewrite a request as Ptah's host sends it: a part with
+// no value is an empty message rather than left out.
+
+// emptyIdentityParts gives every record's subject an empty database,
+// catalog, schema and parent.
+func emptyIdentityParts(request *protocol.CompareModelsRequest) {
+	for _, state := range []*protocol.ComparisonState{request.GetDesired(), request.GetCurrent()} {
+		for _, record := range state.GetRecords() {
+			record.Subject.Database, record.Subject.Catalog = &protocol.ComparisonPart{}, &protocol.ComparisonPart{}
+			record.Subject.Schema, record.Subject.Parent = &protocol.ComparisonPart{}, &protocol.ComparisonPart{}
+		}
+	}
+}
+
+// absentByEmptyDatabase establishes that the server holds no index name_1
+// on users by one subject record whose database is an empty part.
+func absentByEmptyDatabase(request *protocol.CompareModelsRequest) {
+	subject := model.Subject{Kind: model.KindIndex, Collection: "users", Name: "name_1"}.Identity()
+	subject.Database = &protocol.ComparisonPart{}
+	request.Current.Coverage.Subjects = append(request.Current.Coverage.Subjects, &protocol.ComparisonSubjectCoverage{
+		Kind: model.KindIndex, Subject: subject, Knowledge: &protocol.ModelKnowledge{State: protocol.ModelKnowledge_ABSENT},
+	})
+}
+
+// emptyDatabaseRegions scopes every region by an empty database part
+// rather than the comparison's database.
+func emptyDatabaseRegions(request *protocol.CompareModelsRequest) {
+	for _, state := range []*protocol.ComparisonState{request.GetDesired(), request.GetCurrent()} {
+		for _, kind := range state.GetCoverage().GetKinds() {
+			for _, source := range kind.GetSources() {
+				for _, region := range source.GetRegions() {
+					region.Scope.Database = &protocol.ComparisonPart{}
+				}
+			}
+		}
+	}
 }
 
 // summary renders the changes as "action kind collection/name [fields]" and
@@ -458,6 +500,42 @@ func TestCompare_HappyPath(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(result.GetComplete(), qt.IsTrue)
+			c.Assert(summary(c, result), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// A host may spell a part it has no value for as an empty message, and the
+// comparison reads it as no part: an empty parent is no parent, an empty
+// database binds a subject to the comparison's database, and an empty scope
+// part restricts nothing. Each spelling compares as the request without it.
+func TestCompare_EmptyParts(t *testing.T) {
+	matched := sides{
+		desired: []object{collection("users", validator), index("users", "email_1", emailDecl)},
+		current: append([]object{collection("logs", `{}`)}, usersCurrent...), desiredKnown: complete, currentKnown: complete,
+	}
+	created := sides{
+		desired: []object{collection("users", validator), index("users", "email_1", emailDecl), index("users", "name_1", `{"key":{"name":{"$numberInt":"1"}}}`)},
+		current: usersCurrent, desiredKnown: complete, currentKnown: uninspected,
+	}
+	for _, test := range []struct {
+		name  string
+		sides sides
+		spell func(*protocol.CompareModelsRequest)
+		want  []string
+	}{
+		{"empty identity parts", matched, emptyIdentityParts, []string{"drop collection logs"}},
+		{"subject coverage with an empty database", created, absentByEmptyDatabase, []string{"create index users/name_1"}},
+		{"regions with an empty database", matched, emptyDatabaseRegions, []string{"drop collection logs"}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := testcheck.New(t)
+			spelled := request(c, test.sides)
+			test.spell(spelled)
+
+			result, err := compare.Comparer{ProviderID: "example.org/mongodb"}.Compare(spelled)
+
+			c.Assert(err, qt.IsNil)
 			c.Assert(summary(c, result), qt.DeepEquals, test.want)
 		})
 	}

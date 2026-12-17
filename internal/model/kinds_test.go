@@ -104,6 +104,71 @@ func TestParseReference_FailurePath(t *testing.T) {
 	}
 }
 
+// A host sends a part it has no value for as an empty message or leaves it
+// out, and the SDK compares the two alike: an identity reads the same either
+// way, and an empty parent is no parent.
+func TestParseIdentity_HappyPath(t *testing.T) {
+	empty := func() *protocol.ComparisonPart { return &protocol.ComparisonPart{} }
+	part := func(value string) *protocol.ComparisonPart {
+		return &protocol.ComparisonPart{Source: value, Normalized: value}
+	}
+	for _, test := range []struct {
+		name     string
+		identity *protocol.ComparisonIdentity
+		want     model.Subject
+	}{
+		{
+			name:     "absent parts",
+			identity: &protocol.ComparisonIdentity{Kind: model.KindCollection, Name: part("users")},
+			want:     model.Subject{Kind: model.KindCollection, Name: "users"},
+		},
+		{
+			name: "empty parts",
+			identity: &protocol.ComparisonIdentity{Kind: model.KindCollection, Database: empty(), Catalog: empty(), Schema: empty(),
+				Parent: empty(), Name: part("users")},
+			want: model.Subject{Kind: model.KindCollection, Name: "users"},
+		},
+		{
+			name: "an index with empty parts",
+			identity: &protocol.ComparisonIdentity{Kind: model.KindIndex, Database: part("app"), Catalog: empty(), Schema: empty(),
+				Parent: empty(), Path: []*protocol.ComparisonPart{part("users")}, Name: part("email_1")},
+			want: model.Subject{Kind: model.KindIndex, Database: "app", Collection: "users", Name: "email_1"},
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := testcheck.New(t)
+			subject, err := model.ParseIdentity(test.identity)
+			c.Assert(err, qt.IsNil)
+			c.Assert(subject, qt.Equals, test.want)
+		})
+	}
+}
+
+// A parent or a signature that names something is refused: no MongoDB
+// object has one.
+func TestParseIdentity_FailurePath(t *testing.T) {
+	part := func(value string) *protocol.ComparisonPart {
+		return &protocol.ComparisonPart{Source: value, Normalized: value}
+	}
+	for _, test := range []struct {
+		name     string
+		identity *protocol.ComparisonIdentity
+	}{
+		{name: "a parent", identity: &protocol.ComparisonIdentity{Kind: model.KindCollection, Parent: part("users"), Name: part("users")}},
+		{name: "a parent spelled only in source", identity: &protocol.ComparisonIdentity{Kind: model.KindCollection,
+			Parent: &protocol.ComparisonPart{Source: "users"}, Name: part("users")}},
+		{name: "a signature", identity: &protocol.ComparisonIdentity{Kind: model.KindCollection, Name: part("users"),
+			Signature: []*protocol.ComparisonPart{part("int")}}},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := testcheck.New(t)
+			subject, err := model.ParseIdentity(test.identity)
+			c.Assert(err, qt.ErrorIs, model.ErrReference)
+			c.Assert(subject, qt.Equals, model.Subject{})
+		})
+	}
+}
+
 // A comparison identity names each part exactly: the normalized spelling is
 // the source spelling.
 func TestSubjectIdentity(t *testing.T) {

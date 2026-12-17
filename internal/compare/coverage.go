@@ -6,6 +6,8 @@ import (
 	"google.golang.org/protobuf/proto"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 	"ptah.run/provider-sdk/provider"
+
+	"github.com/stokaro/ptah-mongodb-plugin/internal/model"
 )
 
 // known reports whether a state is an established answer: the subject's
@@ -62,7 +64,7 @@ func regionContains(scope *protocol.ComparisonNamespace, kind string, subject *p
 		{scope.GetSchema(), subject.GetSchema()},
 		{scope.GetParent(), subject.GetParent()},
 	} {
-		if pair[0] == nil {
+		if !model.Spelled(pair[0]) {
 			continue
 		}
 		if pair[0].GetNormalized() != pair[1].GetNormalized() {
@@ -84,9 +86,10 @@ func regionContains(scope *protocol.ComparisonNamespace, kind string, subject *p
 
 // bound returns identity in the database a comparison binds its local
 // objects to: a declared object, and an observed one the host localized,
-// name no database, and stand in the comparison's.
+// name no database, and stand in the comparison's. An empty database part
+// names none.
 func bound(identity *protocol.ComparisonIdentity, database string) *protocol.ComparisonIdentity {
-	if identity.GetDatabase() != nil || database == "" {
+	if model.Spelled(identity.GetDatabase()) || database == "" {
 		return identity
 	}
 	identity = proto.CloneOf(identity)

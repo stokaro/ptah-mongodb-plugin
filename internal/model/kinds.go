@@ -123,11 +123,19 @@ func exactPart(value string) *protocol.ComparisonPart {
 	return &protocol.ComparisonPart{Source: value, Normalized: value}
 }
 
+// Spelled reports whether part names something. A host may send a part it
+// has no value for as an empty message rather than leave it out, and the
+// SDK compares the two alike, so an empty part is no part: Ptah's host sends
+// every identity with an empty database, catalog, schema and parent.
+func Spelled(part *protocol.ComparisonPart) bool {
+	return part.GetSource() != "" || part.GetNormalized() != ""
+}
+
 // ParseIdentity reads a comparison identity as ParseReference reads a
 // reference, from the normalized spelling of each part, and refuses a parent
 // and a signature, which no MongoDB object has.
 func ParseIdentity(identity *protocol.ComparisonIdentity) (Subject, error) {
-	if identity.GetParent() != nil || len(identity.GetSignature()) != 0 {
+	if Spelled(identity.GetParent()) || len(identity.GetSignature()) != 0 {
 		return Subject{}, fmt.Errorf("%w: a MongoDB object has no parent or signature", ErrReference)
 	}
 	ref := &protocol.Reference{Engine: Engine, Kind: identity.GetKind(), Database: identity.GetDatabase().GetNormalized(),
