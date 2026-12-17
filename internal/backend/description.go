@@ -42,6 +42,10 @@ const SRVScheme = "mongodb+srv"
 // changes of every object kind.
 const PlanningID = "operations"
 
+// ReversalID is the identifier of the one reversal service, which undoes
+// the changes of every object kind.
+const ReversalID = "objects"
+
 // minMinor is the contract minor the provider needs: 26.8 added the NUMBER
 // attribute of HCL claims, which ttl_seconds, size and max use, and the
 // migration format.
@@ -65,6 +69,8 @@ var engineFeatures = []string{
 	provider.LocksFeature,
 	provider.MigrationSplitFeature,
 	provider.MigrationFormatFeature,
+	// A generated migration's down file plans the reverse of its changes.
+	provider.ReverseChangesFeature,
 }
 
 // Description returns the provider description.
@@ -93,6 +99,10 @@ func Description() *protocol.Description {
 				ChangeKinds:    []string{model.ChangeCollection, model.ChangeView, model.ChangeIndex},
 				OperationKinds: model.ObjectKinds,
 				ContextKinds:   model.ObjectKinds,
+			}},
+			Reversals: []*protocol.ModelReversal{{
+				Id:          ReversalID,
+				ChangeKinds: []string{model.ChangeCollection, model.ChangeView, model.ChangeIndex},
 			}},
 			HclSource:        &protocol.HCLSourceDeclaration{Blocks: hclsource.Claims()},
 			Features:         engineFeatures,

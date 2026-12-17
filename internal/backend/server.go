@@ -29,5 +29,6 @@ func Server() runtime.Server {
 		Locks:            mongodb,
 		MigrationSplits:  mongodb,
 		MigrationEncoder: mongodb,
+		ChangeReverser:   mongodb,
 	}
 }

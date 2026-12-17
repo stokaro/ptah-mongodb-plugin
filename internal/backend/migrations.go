@@ -4,11 +4,14 @@ import (
 	"context"
 	"slices"
 
+	"google.golang.org/grpc/codes"
 	"google.golang.org/protobuf/proto"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
+	"ptah.run/provider-sdk/runtime"
 
 	"github.com/stokaro/ptah-mongodb-plugin/internal/migration"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/model"
+	"github.com/stokaro/ptah-mongodb-plugin/internal/reverse"
 )
 
 // SplitMigration reads a mongodb.json file into its units. It reads the
@@ -73,4 +76,14 @@ func portable(units []*protocol.Unit) ([]*protocol.Unit, *protocol.MigrationEnco
 		out = append(out, rewritten)
 	}
 	return out, nil
+}
+
+// ReverseChanges undoes the changes of a comparison, offline: the down file
+// of a generated migration plans the reverse changes it returns.
+func (p *Provider) ReverseChanges(_ context.Context, request *protocol.ReverseChangesRequest) (*protocol.ReversedChanges, error) {
+	result, err := reverse.Reverser{ProviderID: ProviderID}.Reverse(request)
+	if err != nil {
+		return nil, runtime.ErrorWithReason(codes.InvalidArgument, reasonOf(err))
+	}
+	return result, nil
 }
