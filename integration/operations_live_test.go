@@ -9,6 +9,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
+	"ptah.run/provider-sdk/provider"
 
 	"github.com/stokaro/ptah-mongodb-plugin/internal/model"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/testcheck"
@@ -189,4 +190,26 @@ func TestDocumentOperations_UnknownInsert(t *testing.T) {
 	c.Assert(second.Outcome, qt.Equals, protocol.Execution_NOT_APPLIED)
 	c.Assert(second.Reason, qt.Matches, `an earlier run of this unit has no confirmed outcome, so it is not run again: .*`)
 	c.Assert(server.count(c, database, "users", bson.D{}), qt.Equals, int64(2))
+}
+
+// Every unit of the format runs outside a host transaction: a batch sent
+// inside one runs nothing and says why, and the transaction stays open.
+func TestDocumentOperations_RefusedInTransaction(t *testing.T) {
+	c := testcheck.New(t)
+	server := liveServer(c)
+	database, address := server.freshDatabase(c)
+	server.must(c, database, bson.D{{Key: "create", Value: "users"}})
+	client := startMigrationProvider(c)
+	session := openSession(c, client, address)
+	insert := unit(c, client, `{"op": "insert", "collection": "users", "documents": [{}]}`)
+	begin(c, client, session)
+
+	result, err := client.Execute(c.Context(), &protocol.ExecuteRequest{SessionId: session.GetId(), RequestId: "in-transaction", TransactionId: "t", Units: []*protocol.Unit{insert}})
+
+	var failed *provider.ExecutionError
+	c.Assert(err, qt.ErrorAs, &failed)
+	c.Assert(result.GetOutcome(), qt.Equals, protocol.Execution_NOT_APPLIED)
+	c.Assert(failed.Reason, qt.Equals, "the provider runs every unit outside a transaction; its migration format places each unit OUTSIDE")
+	c.Assert(server.documents(c, database, "users"), qt.HasLen, 0)
+	c.Assert(finish(c, client, session, protocol.FinishTransactionRequest_ROLLBACK).GetOutcome(), qt.Equals, protocol.TransactionResult_ROLLED_BACK)
 }
