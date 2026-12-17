@@ -2,6 +2,7 @@
 title: Write a first MongoDB migration
 description: Generate a versioned migration file in the provider's native format, read its units, add a document operation of your own, hash the directory, and run it.
 type: tutorial
+sourceMode: source-neutral
 audience:
   - database-engineer
   - schema-author

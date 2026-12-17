@@ -2,6 +2,7 @@
 title: Change a field with expand, backfill and contract
 description: Add a field to documents a collection already holds, without breaking writers or readers. Loosen the validator, backfill the old documents in bounded batches, check them, then tighten the validator.
 type: how-to
+sourceMode: source-neutral
 audience:
   - database-engineer
   - schema-author

@@ -2,6 +2,7 @@
 title: Get started with the MongoDB provider
 description: Install the MongoDB provider after Ptah refuses a MongoDB address without it, check it, connect to a database, and apply a first declared schema.
 type: tutorial
+sourceMode: source-neutral
 audience:
   - database-engineer
   - schema-author

@@ -2,6 +2,7 @@
 title: Recover a stopped MongoDB migration
 description: What happens when a MongoDB migration unit stops with an unknown outcome, how to read the checkpoint and the history it leaves, and how to finish the change and record it with ptah migrations repair.
 type: how-to
+sourceMode: source-neutral
 audience:
   - database-engineer
 readerQuestion: "A MongoDB migration stopped with an UNKNOWN outcome. How do I find out what it changed and finish it?"

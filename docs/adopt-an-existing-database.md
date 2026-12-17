@@ -2,6 +2,7 @@
 title: Adopt an existing MongoDB database
 description: Take an inventory of a MongoDB database with ptah schema inspect, export it to HCL, and bring only the collections and indexes you choose under Ptah's management.
 type: how-to
+sourceMode: source-neutral
 audience:
   - database-engineer
   - schema-author

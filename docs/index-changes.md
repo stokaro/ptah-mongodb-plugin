@@ -2,6 +2,7 @@
 title: Change MongoDB indexes safely
 description: The risks of each index change on MongoDB, a unique index on documents that share a key, a TTL index that deletes documents, a replacement that leaves a gap, and hiding an index before you drop it.
 type: how-to
+sourceMode: source-neutral
 audience:
   - database-engineer
   - schema-author
