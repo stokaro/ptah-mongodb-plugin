@@ -85,6 +85,10 @@ func Model(kind string, representation protocol.ValueInput_Representation) *prot
 	return nil
 }
 
+// absentDefinition describes the payload of a desired value that declares
+// its object absent.
+const absentDefinition = "desired values only: true, alone in the payload, when the declaration states that the object must not exist"
+
 var displayNames = map[string]string{KindCollection: "MongoDB collection", KindView: "MongoDB view", KindIndex: "MongoDB index"}
 
 var definitions = map[string]map[string]any{
@@ -97,17 +101,19 @@ var definitions = map[string]map[string]any{
 			"indexes":     "desired values only: \"all\" when the declaration owns every index of the collection, absent when it owns the indexes it declares",
 			"renamedFrom": "desired values only: the collection of the same database the declaration renames to this one",
 			"observed":    "observed values only: the listCollections type, the collection UUID as observed identity, and the readOnly flag",
+			"absent":      absentDefinition,
 		},
 	},
 	KindView: {
 		"reference": "engine mongodb, database, and the view name; no path",
-		"payload":   map[string]string{"options": "viewOn, the pipeline, and an optional collation, as createView takes them"},
+		"payload":   map[string]string{"options": "viewOn, the pipeline, and an optional collation, as createView takes them", "absent": absentDefinition},
 	},
 	KindIndex: {
 		"reference": "engine mongodb, database, the collection as the only path component, and the index name",
 		"payload": map[string]string{
 			"spec": "the index specification as createIndexes takes it and listIndexes reports it; a declaration leaves out v, " +
 				"and its name, when present, equals the reference's",
+			"absent": absentDefinition,
 		},
 	},
 }

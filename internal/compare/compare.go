@@ -32,11 +32,18 @@ var ErrRecord = errors.New("invalid comparison record")
 type entry struct {
 	object  model.Object
 	payload []byte
+	// identity is the subject as the record names it, which a change of an
+	// object only this side holds names too: a host relates a change to the
+	// records it sent by the identity they carry, and an observed record
+	// may name its database.
+	identity *protocol.ComparisonIdentity
 }
 
-// side is the objects of one representation, keyed by subject.
+// side is the objects of one representation, keyed by subject, and on the
+// desired side the subjects declared absent by an absent value.
 type side struct {
 	objects  map[model.Subject]entry
+	absent   map[model.Subject]bool
 	coverage *protocol.ComparisonCoverage
 }
 
@@ -67,13 +74,13 @@ func (c Comparer) Compare(request *protocol.CompareModelsRequest) (*protocol.Com
 		if err != nil {
 			return nil, err
 		}
-		result.Changes = append(result.Changes, &protocol.ComparedChange{Kind: planned.subject.Kind, Subject: planned.subject.Identity(), Value: value})
+		result.Changes = append(result.Changes, &protocol.ComparedChange{Kind: planned.subject.Kind, Subject: planned.identityOf(), Value: value})
 	}
 	return result, nil
 }
 
 func readSide(state *protocol.ComparisonState, from model.Side, database string) (side, error) {
-	result := side{objects: make(map[model.Subject]entry, len(state.GetRecords())), coverage: state.GetCoverage()}
+	result := side{objects: make(map[model.Subject]entry, len(state.GetRecords())), absent: make(map[model.Subject]bool), coverage: state.GetCoverage()}
 	for _, record := range state.GetRecords() {
 		subject, err := subjectOf(record.GetSubject())
 		if err != nil {
@@ -83,7 +90,7 @@ func readSide(state *protocol.ComparisonState, from model.Side, database string)
 			return side{}, err
 		}
 		subject = subject.Local()
-		if _, repeated := result.objects[subject]; repeated {
+		if _, repeated := result.objects[subject]; repeated || result.absent[subject] {
 			return side{}, fmt.Errorf("%w: %s is recorded twice", ErrRecord, subject)
 		}
 		if record.GetKind() != subject.Kind || record.GetValue().GetValue().GetKind() != subject.Kind {
@@ -94,7 +101,11 @@ func readSide(state *protocol.ComparisonState, from model.Side, database string)
 		if err != nil {
 			return side{}, fmt.Errorf("%w: %s: %w", ErrRecord, subject, err)
 		}
-		result.objects[subject] = entry{object: object, payload: payload}
+		if object.Absent {
+			result.absent[subject] = true
+			continue
+		}
+		result.objects[subject] = entry{object: object, payload: payload, identity: record.GetSubject()}
 	}
 	return result, nil
 }
@@ -122,10 +133,20 @@ func subjectOf(identity *protocol.ComparisonIdentity) (model.Subject, error) {
 	return subject, nil
 }
 
-// planned is a change the comparison decided.
+// planned is a change the comparison decided, and the identity it names
+// when it is not the subject's local one.
 type planned struct {
-	subject model.Subject
-	change  model.Change
+	subject  model.Subject
+	change   model.Change
+	identity *protocol.ComparisonIdentity
+}
+
+// identityOf is the identity a planned change names.
+func (p planned) identityOf() *protocol.ComparisonIdentity {
+	if p.identity != nil {
+		return p.identity
+	}
+	return p.subject.Identity()
 }
 
 type comparison struct {

@@ -31,9 +31,9 @@ type object struct {
 	renamedFrom                 string
 }
 
-// gone declares o absent.
+// gone declares o absent, by the absent value a decoded absent = true is.
 func gone(o object) object {
-	o.absent = true
+	o.absent, o.doc = true, `{}`
 	return o
 }
 
@@ -60,8 +60,10 @@ func normalized(c *qt.C, o object, representation protocol.ValueInput_Representa
 	doc, err := codec.ParseCanonical([]byte(o.doc), codec.Authored)
 	c.Assert(err, qt.IsNil, qt.Commentf("%s", o.doc))
 	var payload []byte
-	switch o.kind {
-	case model.KindCollection:
+	switch {
+	case o.absent:
+		payload, err = model.AbsentPayload()
+	case o.kind == model.KindCollection:
 		collection := model.Collection{Options: doc, AllIndexes: o.allIndexes, RenamedFrom: o.renamedFrom}
 		if observed {
 			collection.Observed = &model.CollectionObservation{Type: "collection"}
@@ -70,7 +72,7 @@ func normalized(c *qt.C, o object, representation protocol.ValueInput_Representa
 			}
 		}
 		payload, err = collection.Payload()
-	case model.KindView:
+	case o.kind == model.KindView:
 		payload, err = model.View{Options: doc}.Payload()
 	default:
 		payload, err = model.Index{Spec: doc}.Payload()
@@ -104,12 +106,6 @@ func state(c *qt.C, objects []object, representation protocol.ValueInput_Represe
 	}
 	for _, o := range objects {
 		subject := model.Subject{Kind: o.kind, Collection: o.collection, Name: o.name}
-		if o.absent {
-			s.Coverage.Subjects = append(s.Coverage.Subjects, &protocol.ComparisonSubjectCoverage{
-				Kind: o.kind, Subject: subject.Identity(), Knowledge: &protocol.ModelKnowledge{State: protocol.ModelKnowledge_ABSENT},
-			})
-			continue
-		}
 		s.Records = append(s.Records, &protocol.ComparisonRecord{Kind: o.kind, Subject: subject.Identity(), Value: normalized(c, o, representation)})
 	}
 	slices.SortFunc(s.Records, func(a, b *protocol.ComparisonRecord) int {

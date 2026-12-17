@@ -1,7 +1,9 @@
 package compare
 
 import (
+	"cmp"
 	"fmt"
+	"maps"
 	"slices"
 
 	protocol "ptah.run/provider-sdk/protocol/experimental"
@@ -23,8 +25,12 @@ import (
 // owns all its indexes.
 
 // declaredAbsent reports whether the desired side declares subject absent:
-// a subject record of ABSENT knowledge, which absent = true decodes to.
+// an absent value, which absent = true decodes to, or a subject record of
+// ABSENT knowledge.
 func (r *comparison) declaredAbsent(subject model.Subject) bool {
+	if r.desired.absent[subject.Local()] {
+		return true
+	}
 	identity := bound(subject.Identity(), r.database)
 	for _, record := range r.desired.coverage.GetSubjects() {
 		if record.GetKind() == subject.Kind && provider.CompareIdentities(bound(record.GetSubject(), r.database), identity) == 0 {
@@ -34,9 +40,10 @@ func (r *comparison) declaredAbsent(subject model.Subject) bool {
 	return false
 }
 
-// absentSubjects returns the subjects the desired side declares absent.
+// absentSubjects returns the subjects the desired side declares absent,
+// each once, in subject order.
 func (r *comparison) absentSubjects() []model.Subject {
-	var out []model.Subject
+	absent := maps.Clone(r.desired.absent)
 	for _, record := range r.desired.coverage.GetSubjects() {
 		if record.GetKnowledge().GetState() != protocol.ModelKnowledge_ABSENT {
 			continue
@@ -45,9 +52,11 @@ func (r *comparison) absentSubjects() []model.Subject {
 		if err != nil || subject.Kind != record.GetKind() {
 			continue
 		}
-		out = append(out, subject.Local())
+		absent[subject.Local()] = true
 	}
-	return out
+	return slices.SortedFunc(maps.Keys(absent), func(a, b model.Subject) int {
+		return cmp.Or(cmp.Compare(a.Kind, b.Kind), cmp.Compare(a.Collection, b.Collection), cmp.Compare(a.Name, b.Name))
+	})
 }
 
 // owner returns the collection an index belongs to.
@@ -84,7 +93,7 @@ func (r *comparison) checkAbsent() {
 		}
 		state := knowledge(r.current.coverage, subject.Kind, subject.Identity(), r.database)
 		if !known(state.GetState()) {
-			r.undecide(subject, "it is declared absent, and the server was not inspected for it: "+state.GetReason())
+			r.undecide(subject, "it is declared absent, and the inspection does not describe it: "+state.GetReason())
 		}
 	}
 }
@@ -128,7 +137,7 @@ func (r *comparison) resolveRenames() {
 			r.undecide(subject, fmt.Sprintf("it is renamed from %q, which the server holds as a view; a view is not renamed", source.Name))
 			r.blocked = append(r.blocked, subject)
 		case sourceHeld && !known(indexes.GetState()):
-			r.undecide(subject, fmt.Sprintf("it is renamed from %q, whose indexes the server was not inspected for: %s", source.Name, indexes.GetReason()))
+			r.undecide(subject, fmt.Sprintf("it is renamed from %q, whose indexes the inspection does not describe: %s", source.Name, indexes.GetReason()))
 			r.blocked = append(r.blocked, subject)
 		case sourceHeld:
 			r.renamed[subject.Name] = source.Name

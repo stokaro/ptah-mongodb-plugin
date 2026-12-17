@@ -21,7 +21,7 @@
                 "name": "users"
               },
               "payload": "bwAAAANvcHRpb25zAGEAAAADdmFsaWRhdG9yADMAAAADJGpzb25TY2hlbWEAIQAAAARyZXF1aXJlZAASAAAAAjAABgAAAGVtYWlsAAAAAAJ2YWxpZGF0aW9uTGV2ZWwACQAAAG1vZGVyYXRlAAAA",
-              "definitionSha256": "8599097bf4fffa54920042a324c1dcce9c34bfd4d61ec750d3e540e2148052fd"
+              "definitionSha256": "c8ebdafd5612b54689fc81d7bb97f4abe59ed24581ed3b9823e0fb370100570c"
             }
           }
         ]
@@ -48,7 +48,7 @@
                 "name": "users"
               },
               "payload": "bm90IEJTT04=",
-              "definitionSha256": "8599097bf4fffa54920042a324c1dcce9c34bfd4d61ec750d3e540e2148052fd"
+              "definitionSha256": "c8ebdafd5612b54689fc81d7bb97f4abe59ed24581ed3b9823e0fb370100570c"
             }
           }
         ]
@@ -585,12 +585,12 @@
                 "representation": "DESIRED",
                 "schemaVersion": 1,
                 "encoding": "bson",
-                "definitionSha256": "8599097bf4fffa54920042a324c1dcce9c34bfd4d61ec750d3e540e2148052fd",
+                "definitionSha256": "c8ebdafd5612b54689fc81d7bb97f4abe59ed24581ed3b9823e0fb370100570c",
                 "canonicalFormat": "ptah.run/mongodb/collection/projection-v1",
                 "sourceFormats": [
                   "HCL"
                 ],
-                "definitionJson": "eyJlbmNvZGluZyI6Im9uZSBCU09OIGRvY3VtZW50OyBkb2N1bWVudHMgYSBwZXJzb24gcmVhZHMgb3Igd3JpdGVzIGFyZSBjYW5vbmljYWwgRXh0ZW5kZWQgSlNPTiB2MiIsImtpbmQiOiJwdGFoLnJ1bi9tb25nb2RiL2NvbGxlY3Rpb24iLCJwYXlsb2FkIjp7ImluZGV4ZXMiOiJkZXNpcmVkIHZhbHVlcyBvbmx5OiBcImFsbFwiIHdoZW4gdGhlIGRlY2xhcmF0aW9uIG93bnMgZXZlcnkgaW5kZXggb2YgdGhlIGNvbGxlY3Rpb24sIGFic2VudCB3aGVuIGl0IG93bnMgdGhlIGluZGV4ZXMgaXQgZGVjbGFyZXMiLCJvYnNlcnZlZCI6Im9ic2VydmVkIHZhbHVlcyBvbmx5OiB0aGUgbGlzdENvbGxlY3Rpb25zIHR5cGUsIHRoZSBjb2xsZWN0aW9uIFVVSUQgYXMgb2JzZXJ2ZWQgaWRlbnRpdHksIGFuZCB0aGUgcmVhZE9ubHkgZmxhZyIsIm9wdGlvbnMiOiJ0aGUgb3B0aW9ucyBkb2N1bWVudCBhcyBjcmVhdGVDb2xsZWN0aW9uIHRha2VzIGl0IGFuZCBsaXN0Q29sbGVjdGlvbnMgcmVwb3J0cyBpdDogdmFsaWRhdG9yLCB2YWxpZGF0aW9uTGV2ZWwsIHZhbGlkYXRpb25BY3Rpb24sIGNvbGxhdGlvbiwgY2hhbmdlU3RyZWFtUHJlQW5kUG9zdEltYWdlcywgY2FwcGVkLCBzaXplLCBtYXgsIGNsdXN0ZXJlZEluZGV4LCB0aW1lc2VyaWVzLCBleHBpcmVBZnRlclNlY29uZHMsIHN0b3JhZ2VFbmdpbmUgYW5kIGluZGV4T3B0aW9uRGVmYXVsdHMiLCJyZW5hbWVkRnJvbSI6ImRlc2lyZWQgdmFsdWVzIG9ubHk6IHRoZSBjb2xsZWN0aW9uIG9mIHRoZSBzYW1lIGRhdGFiYXNlIHRoZSBkZWNsYXJhdGlvbiByZW5hbWVzIHRvIHRoaXMgb25lIn0sInByb2plY3Rpb24iOiJwdGFoLnJ1bi9tb25nb2RiL2NvbGxlY3Rpb24vcHJvamVjdGlvbi12MSIsInJlZmVyZW5jZSI6ImVuZ2luZSBtb25nb2RiLCBkYXRhYmFzZSwgYW5kIHRoZSBjb2xsZWN0aW9uIG5hbWU7IG5vIHBhdGgiLCJyZXByZXNlbnRhdGlvbiI6IkRFU0lSRUQiLCJzY2hlbWFWZXJzaW9uIjoxfQ==",
+                "definitionJson": "eyJlbmNvZGluZyI6Im9uZSBCU09OIGRvY3VtZW50OyBkb2N1bWVudHMgYSBwZXJzb24gcmVhZHMgb3Igd3JpdGVzIGFyZSBjYW5vbmljYWwgRXh0ZW5kZWQgSlNPTiB2MiIsImtpbmQiOiJwdGFoLnJ1bi9tb25nb2RiL2NvbGxlY3Rpb24iLCJwYXlsb2FkIjp7ImFic2VudCI6ImRlc2lyZWQgdmFsdWVzIG9ubHk6IHRydWUsIGFsb25lIGluIHRoZSBwYXlsb2FkLCB3aGVuIHRoZSBkZWNsYXJhdGlvbiBzdGF0ZXMgdGhhdCB0aGUgb2JqZWN0IG11c3Qgbm90IGV4aXN0IiwiaW5kZXhlcyI6ImRlc2lyZWQgdmFsdWVzIG9ubHk6IFwiYWxsXCIgd2hlbiB0aGUgZGVjbGFyYXRpb24gb3ducyBldmVyeSBpbmRleCBvZiB0aGUgY29sbGVjdGlvbiwgYWJzZW50IHdoZW4gaXQgb3ducyB0aGUgaW5kZXhlcyBpdCBkZWNsYXJlcyIsIm9ic2VydmVkIjoib2JzZXJ2ZWQgdmFsdWVzIG9ubHk6IHRoZSBsaXN0Q29sbGVjdGlvbnMgdHlwZSwgdGhlIGNvbGxlY3Rpb24gVVVJRCBhcyBvYnNlcnZlZCBpZGVudGl0eSwgYW5kIHRoZSByZWFkT25seSBmbGFnIiwib3B0aW9ucyI6InRoZSBvcHRpb25zIGRvY3VtZW50IGFzIGNyZWF0ZUNvbGxlY3Rpb24gdGFrZXMgaXQgYW5kIGxpc3RDb2xsZWN0aW9ucyByZXBvcnRzIGl0OiB2YWxpZGF0b3IsIHZhbGlkYXRpb25MZXZlbCwgdmFsaWRhdGlvbkFjdGlvbiwgY29sbGF0aW9uLCBjaGFuZ2VTdHJlYW1QcmVBbmRQb3N0SW1hZ2VzLCBjYXBwZWQsIHNpemUsIG1heCwgY2x1c3RlcmVkSW5kZXgsIHRpbWVzZXJpZXMsIGV4cGlyZUFmdGVyU2Vjb25kcywgc3RvcmFnZUVuZ2luZSBhbmQgaW5kZXhPcHRpb25EZWZhdWx0cyIsInJlbmFtZWRGcm9tIjoiZGVzaXJlZCB2YWx1ZXMgb25seTogdGhlIGNvbGxlY3Rpb24gb2YgdGhlIHNhbWUgZGF0YWJhc2UgdGhlIGRlY2xhcmF0aW9uIHJlbmFtZXMgdG8gdGhpcyBvbmUifSwicHJvamVjdGlvbiI6InB0YWgucnVuL21vbmdvZGIvY29sbGVjdGlvbi9wcm9qZWN0aW9uLXYxIiwicmVmZXJlbmNlIjoiZW5naW5lIG1vbmdvZGIsIGRhdGFiYXNlLCBhbmQgdGhlIGNvbGxlY3Rpb24gbmFtZTsgbm8gcGF0aCIsInJlcHJlc2VudGF0aW9uIjoiREVTSVJFRCIsInNjaGVtYVZlcnNpb24iOjF9",
                 "displayName": "MongoDB collection"
               },
               {
@@ -598,12 +598,12 @@
                 "representation": "DESIRED",
                 "schemaVersion": 1,
                 "encoding": "bson",
-                "definitionSha256": "afada9744a48ad0231c92503ab365eddc6a03c3e7dac80739fedeb9d3abd3fe7",
+                "definitionSha256": "d4e823a0c7787324cb524a4d96722479788654f4504925e61ba6cb022dc80185",
                 "canonicalFormat": "ptah.run/mongodb/view/projection-v1",
                 "sourceFormats": [
                   "HCL"
                 ],
-                "definitionJson": "eyJlbmNvZGluZyI6Im9uZSBCU09OIGRvY3VtZW50OyBkb2N1bWVudHMgYSBwZXJzb24gcmVhZHMgb3Igd3JpdGVzIGFyZSBjYW5vbmljYWwgRXh0ZW5kZWQgSlNPTiB2MiIsImtpbmQiOiJwdGFoLnJ1bi9tb25nb2RiL3ZpZXciLCJwYXlsb2FkIjp7Im9wdGlvbnMiOiJ2aWV3T24sIHRoZSBwaXBlbGluZSwgYW5kIGFuIG9wdGlvbmFsIGNvbGxhdGlvbiwgYXMgY3JlYXRlVmlldyB0YWtlcyB0aGVtIn0sInByb2plY3Rpb24iOiJwdGFoLnJ1bi9tb25nb2RiL3ZpZXcvcHJvamVjdGlvbi12MSIsInJlZmVyZW5jZSI6ImVuZ2luZSBtb25nb2RiLCBkYXRhYmFzZSwgYW5kIHRoZSB2aWV3IG5hbWU7IG5vIHBhdGgiLCJyZXByZXNlbnRhdGlvbiI6IkRFU0lSRUQiLCJzY2hlbWFWZXJzaW9uIjoxfQ==",
+                "definitionJson": "eyJlbmNvZGluZyI6Im9uZSBCU09OIGRvY3VtZW50OyBkb2N1bWVudHMgYSBwZXJzb24gcmVhZHMgb3Igd3JpdGVzIGFyZSBjYW5vbmljYWwgRXh0ZW5kZWQgSlNPTiB2MiIsImtpbmQiOiJwdGFoLnJ1bi9tb25nb2RiL3ZpZXciLCJwYXlsb2FkIjp7ImFic2VudCI6ImRlc2lyZWQgdmFsdWVzIG9ubHk6IHRydWUsIGFsb25lIGluIHRoZSBwYXlsb2FkLCB3aGVuIHRoZSBkZWNsYXJhdGlvbiBzdGF0ZXMgdGhhdCB0aGUgb2JqZWN0IG11c3Qgbm90IGV4aXN0Iiwib3B0aW9ucyI6InZpZXdPbiwgdGhlIHBpcGVsaW5lLCBhbmQgYW4gb3B0aW9uYWwgY29sbGF0aW9uLCBhcyBjcmVhdGVWaWV3IHRha2VzIHRoZW0ifSwicHJvamVjdGlvbiI6InB0YWgucnVuL21vbmdvZGIvdmlldy9wcm9qZWN0aW9uLXYxIiwicmVmZXJlbmNlIjoiZW5naW5lIG1vbmdvZGIsIGRhdGFiYXNlLCBhbmQgdGhlIHZpZXcgbmFtZTsgbm8gcGF0aCIsInJlcHJlc2VudGF0aW9uIjoiREVTSVJFRCIsInNjaGVtYVZlcnNpb24iOjF9",
                 "displayName": "MongoDB view"
               },
               {
@@ -611,12 +611,12 @@
                 "representation": "DESIRED",
                 "schemaVersion": 1,
                 "encoding": "bson",
-                "definitionSha256": "e017d63c3e4627b8b63a2de084f9d60bb50d583c6a3507a11ae588c8055bb30f",
+                "definitionSha256": "54f6390ed64ee036fe2ec5a4ad42f9e5a7d47dfbdb0cf5d126f7ac28b2333104",
                 "canonicalFormat": "ptah.run/mongodb/index/projection-v1",
                 "sourceFormats": [
                   "HCL"
                 ],
-                "definitionJson": "eyJlbmNvZGluZyI6Im9uZSBCU09OIGRvY3VtZW50OyBkb2N1bWVudHMgYSBwZXJzb24gcmVhZHMgb3Igd3JpdGVzIGFyZSBjYW5vbmljYWwgRXh0ZW5kZWQgSlNPTiB2MiIsImtpbmQiOiJwdGFoLnJ1bi9tb25nb2RiL2luZGV4IiwicGF5bG9hZCI6eyJzcGVjIjoidGhlIGluZGV4IHNwZWNpZmljYXRpb24gYXMgY3JlYXRlSW5kZXhlcyB0YWtlcyBpdCBhbmQgbGlzdEluZGV4ZXMgcmVwb3J0cyBpdDsgYSBkZWNsYXJhdGlvbiBsZWF2ZXMgb3V0IHYsIGFuZCBpdHMgbmFtZSwgd2hlbiBwcmVzZW50LCBlcXVhbHMgdGhlIHJlZmVyZW5jZSdzIn0sInByb2plY3Rpb24iOiJwdGFoLnJ1bi9tb25nb2RiL2luZGV4L3Byb2plY3Rpb24tdjEiLCJyZWZlcmVuY2UiOiJlbmdpbmUgbW9uZ29kYiwgZGF0YWJhc2UsIHRoZSBjb2xsZWN0aW9uIGFzIHRoZSBvbmx5IHBhdGggY29tcG9uZW50LCBhbmQgdGhlIGluZGV4IG5hbWUiLCJyZXByZXNlbnRhdGlvbiI6IkRFU0lSRUQiLCJzY2hlbWFWZXJzaW9uIjoxfQ==",
+                "definitionJson": "eyJlbmNvZGluZyI6Im9uZSBCU09OIGRvY3VtZW50OyBkb2N1bWVudHMgYSBwZXJzb24gcmVhZHMgb3Igd3JpdGVzIGFyZSBjYW5vbmljYWwgRXh0ZW5kZWQgSlNPTiB2MiIsImtpbmQiOiJwdGFoLnJ1bi9tb25nb2RiL2luZGV4IiwicGF5bG9hZCI6eyJhYnNlbnQiOiJkZXNpcmVkIHZhbHVlcyBvbmx5OiB0cnVlLCBhbG9uZSBpbiB0aGUgcGF5bG9hZCwgd2hlbiB0aGUgZGVjbGFyYXRpb24gc3RhdGVzIHRoYXQgdGhlIG9iamVjdCBtdXN0IG5vdCBleGlzdCIsInNwZWMiOiJ0aGUgaW5kZXggc3BlY2lmaWNhdGlvbiBhcyBjcmVhdGVJbmRleGVzIHRha2VzIGl0IGFuZCBsaXN0SW5kZXhlcyByZXBvcnRzIGl0OyBhIGRlY2xhcmF0aW9uIGxlYXZlcyBvdXQgdiwgYW5kIGl0cyBuYW1lLCB3aGVuIHByZXNlbnQsIGVxdWFscyB0aGUgcmVmZXJlbmNlJ3MifSwicHJvamVjdGlvbiI6InB0YWgucnVuL21vbmdvZGIvaW5kZXgvcHJvamVjdGlvbi12MSIsInJlZmVyZW5jZSI6ImVuZ2luZSBtb25nb2RiLCBkYXRhYmFzZSwgdGhlIGNvbGxlY3Rpb24gYXMgdGhlIG9ubHkgcGF0aCBjb21wb25lbnQsIGFuZCB0aGUgaW5kZXggbmFtZSIsInJlcHJlc2VudGF0aW9uIjoiREVTSVJFRCIsInNjaGVtYVZlcnNpb24iOjF9",
                 "displayName": "MongoDB index"
               }
             ]
@@ -872,12 +872,12 @@
                 "representation": "DESIRED",
                 "schemaVersion": 1,
                 "encoding": "bson",
-                "definitionSha256": "8599097bf4fffa54920042a324c1dcce9c34bfd4d61ec750d3e540e2148052fd",
+                "definitionSha256": "c8ebdafd5612b54689fc81d7bb97f4abe59ed24581ed3b9823e0fb370100570c",
                 "canonicalFormat": "ptah.run/mongodb/collection/projection-v1",
                 "sourceFormats": [
                   "HCL"
                 ],
-                "definitionJson": "eyJlbmNvZGluZyI6Im9uZSBCU09OIGRvY3VtZW50OyBkb2N1bWVudHMgYSBwZXJzb24gcmVhZHMgb3Igd3JpdGVzIGFyZSBjYW5vbmljYWwgRXh0ZW5kZWQgSlNPTiB2MiIsImtpbmQiOiJwdGFoLnJ1bi9tb25nb2RiL2NvbGxlY3Rpb24iLCJwYXlsb2FkIjp7ImluZGV4ZXMiOiJkZXNpcmVkIHZhbHVlcyBvbmx5OiBcImFsbFwiIHdoZW4gdGhlIGRlY2xhcmF0aW9uIG93bnMgZXZlcnkgaW5kZXggb2YgdGhlIGNvbGxlY3Rpb24sIGFic2VudCB3aGVuIGl0IG93bnMgdGhlIGluZGV4ZXMgaXQgZGVjbGFyZXMiLCJvYnNlcnZlZCI6Im9ic2VydmVkIHZhbHVlcyBvbmx5OiB0aGUgbGlzdENvbGxlY3Rpb25zIHR5cGUsIHRoZSBjb2xsZWN0aW9uIFVVSUQgYXMgb2JzZXJ2ZWQgaWRlbnRpdHksIGFuZCB0aGUgcmVhZE9ubHkgZmxhZyIsIm9wdGlvbnMiOiJ0aGUgb3B0aW9ucyBkb2N1bWVudCBhcyBjcmVhdGVDb2xsZWN0aW9uIHRha2VzIGl0IGFuZCBsaXN0Q29sbGVjdGlvbnMgcmVwb3J0cyBpdDogdmFsaWRhdG9yLCB2YWxpZGF0aW9uTGV2ZWwsIHZhbGlkYXRpb25BY3Rpb24sIGNvbGxhdGlvbiwgY2hhbmdlU3RyZWFtUHJlQW5kUG9zdEltYWdlcywgY2FwcGVkLCBzaXplLCBtYXgsIGNsdXN0ZXJlZEluZGV4LCB0aW1lc2VyaWVzLCBleHBpcmVBZnRlclNlY29uZHMsIHN0b3JhZ2VFbmdpbmUgYW5kIGluZGV4T3B0aW9uRGVmYXVsdHMiLCJyZW5hbWVkRnJvbSI6ImRlc2lyZWQgdmFsdWVzIG9ubHk6IHRoZSBjb2xsZWN0aW9uIG9mIHRoZSBzYW1lIGRhdGFiYXNlIHRoZSBkZWNsYXJhdGlvbiByZW5hbWVzIHRvIHRoaXMgb25lIn0sInByb2plY3Rpb24iOiJwdGFoLnJ1bi9tb25nb2RiL2NvbGxlY3Rpb24vcHJvamVjdGlvbi12MSIsInJlZmVyZW5jZSI6ImVuZ2luZSBtb25nb2RiLCBkYXRhYmFzZSwgYW5kIHRoZSBjb2xsZWN0aW9uIG5hbWU7IG5vIHBhdGgiLCJyZXByZXNlbnRhdGlvbiI6IkRFU0lSRUQiLCJzY2hlbWFWZXJzaW9uIjoxfQ==",
+                "definitionJson": "eyJlbmNvZGluZyI6Im9uZSBCU09OIGRvY3VtZW50OyBkb2N1bWVudHMgYSBwZXJzb24gcmVhZHMgb3Igd3JpdGVzIGFyZSBjYW5vbmljYWwgRXh0ZW5kZWQgSlNPTiB2MiIsImtpbmQiOiJwdGFoLnJ1bi9tb25nb2RiL2NvbGxlY3Rpb24iLCJwYXlsb2FkIjp7ImFic2VudCI6ImRlc2lyZWQgdmFsdWVzIG9ubHk6IHRydWUsIGFsb25lIGluIHRoZSBwYXlsb2FkLCB3aGVuIHRoZSBkZWNsYXJhdGlvbiBzdGF0ZXMgdGhhdCB0aGUgb2JqZWN0IG11c3Qgbm90IGV4aXN0IiwiaW5kZXhlcyI6ImRlc2lyZWQgdmFsdWVzIG9ubHk6IFwiYWxsXCIgd2hlbiB0aGUgZGVjbGFyYXRpb24gb3ducyBldmVyeSBpbmRleCBvZiB0aGUgY29sbGVjdGlvbiwgYWJzZW50IHdoZW4gaXQgb3ducyB0aGUgaW5kZXhlcyBpdCBkZWNsYXJlcyIsIm9ic2VydmVkIjoib2JzZXJ2ZWQgdmFsdWVzIG9ubHk6IHRoZSBsaXN0Q29sbGVjdGlvbnMgdHlwZSwgdGhlIGNvbGxlY3Rpb24gVVVJRCBhcyBvYnNlcnZlZCBpZGVudGl0eSwgYW5kIHRoZSByZWFkT25seSBmbGFnIiwib3B0aW9ucyI6InRoZSBvcHRpb25zIGRvY3VtZW50IGFzIGNyZWF0ZUNvbGxlY3Rpb24gdGFrZXMgaXQgYW5kIGxpc3RDb2xsZWN0aW9ucyByZXBvcnRzIGl0OiB2YWxpZGF0b3IsIHZhbGlkYXRpb25MZXZlbCwgdmFsaWRhdGlvbkFjdGlvbiwgY29sbGF0aW9uLCBjaGFuZ2VTdHJlYW1QcmVBbmRQb3N0SW1hZ2VzLCBjYXBwZWQsIHNpemUsIG1heCwgY2x1c3RlcmVkSW5kZXgsIHRpbWVzZXJpZXMsIGV4cGlyZUFmdGVyU2Vjb25kcywgc3RvcmFnZUVuZ2luZSBhbmQgaW5kZXhPcHRpb25EZWZhdWx0cyIsInJlbmFtZWRGcm9tIjoiZGVzaXJlZCB2YWx1ZXMgb25seTogdGhlIGNvbGxlY3Rpb24gb2YgdGhlIHNhbWUgZGF0YWJhc2UgdGhlIGRlY2xhcmF0aW9uIHJlbmFtZXMgdG8gdGhpcyBvbmUifSwicHJvamVjdGlvbiI6InB0YWgucnVuL21vbmdvZGIvY29sbGVjdGlvbi9wcm9qZWN0aW9uLXYxIiwicmVmZXJlbmNlIjoiZW5naW5lIG1vbmdvZGIsIGRhdGFiYXNlLCBhbmQgdGhlIGNvbGxlY3Rpb24gbmFtZTsgbm8gcGF0aCIsInJlcHJlc2VudGF0aW9uIjoiREVTSVJFRCIsInNjaGVtYVZlcnNpb24iOjF9",
                 "displayName": "MongoDB collection"
               },
               {
@@ -885,12 +885,12 @@
                 "representation": "DESIRED",
                 "schemaVersion": 1,
                 "encoding": "bson",
-                "definitionSha256": "afada9744a48ad0231c92503ab365eddc6a03c3e7dac80739fedeb9d3abd3fe7",
+                "definitionSha256": "d4e823a0c7787324cb524a4d96722479788654f4504925e61ba6cb022dc80185",
                 "canonicalFormat": "ptah.run/mongodb/view/projection-v1",
                 "sourceFormats": [
                   "HCL"
                 ],
-                "definitionJson": "eyJlbmNvZGluZyI6Im9uZSBCU09OIGRvY3VtZW50OyBkb2N1bWVudHMgYSBwZXJzb24gcmVhZHMgb3Igd3JpdGVzIGFyZSBjYW5vbmljYWwgRXh0ZW5kZWQgSlNPTiB2MiIsImtpbmQiOiJwdGFoLnJ1bi9tb25nb2RiL3ZpZXciLCJwYXlsb2FkIjp7Im9wdGlvbnMiOiJ2aWV3T24sIHRoZSBwaXBlbGluZSwgYW5kIGFuIG9wdGlvbmFsIGNvbGxhdGlvbiwgYXMgY3JlYXRlVmlldyB0YWtlcyB0aGVtIn0sInByb2plY3Rpb24iOiJwdGFoLnJ1bi9tb25nb2RiL3ZpZXcvcHJvamVjdGlvbi12MSIsInJlZmVyZW5jZSI6ImVuZ2luZSBtb25nb2RiLCBkYXRhYmFzZSwgYW5kIHRoZSB2aWV3IG5hbWU7IG5vIHBhdGgiLCJyZXByZXNlbnRhdGlvbiI6IkRFU0lSRUQiLCJzY2hlbWFWZXJzaW9uIjoxfQ==",
+                "definitionJson": "eyJlbmNvZGluZyI6Im9uZSBCU09OIGRvY3VtZW50OyBkb2N1bWVudHMgYSBwZXJzb24gcmVhZHMgb3Igd3JpdGVzIGFyZSBjYW5vbmljYWwgRXh0ZW5kZWQgSlNPTiB2MiIsImtpbmQiOiJwdGFoLnJ1bi9tb25nb2RiL3ZpZXciLCJwYXlsb2FkIjp7ImFic2VudCI6ImRlc2lyZWQgdmFsdWVzIG9ubHk6IHRydWUsIGFsb25lIGluIHRoZSBwYXlsb2FkLCB3aGVuIHRoZSBkZWNsYXJhdGlvbiBzdGF0ZXMgdGhhdCB0aGUgb2JqZWN0IG11c3Qgbm90IGV4aXN0Iiwib3B0aW9ucyI6InZpZXdPbiwgdGhlIHBpcGVsaW5lLCBhbmQgYW4gb3B0aW9uYWwgY29sbGF0aW9uLCBhcyBjcmVhdGVWaWV3IHRha2VzIHRoZW0ifSwicHJvamVjdGlvbiI6InB0YWgucnVuL21vbmdvZGIvdmlldy9wcm9qZWN0aW9uLXYxIiwicmVmZXJlbmNlIjoiZW5naW5lIG1vbmdvZGIsIGRhdGFiYXNlLCBhbmQgdGhlIHZpZXcgbmFtZTsgbm8gcGF0aCIsInJlcHJlc2VudGF0aW9uIjoiREVTSVJFRCIsInNjaGVtYVZlcnNpb24iOjF9",
                 "displayName": "MongoDB view"
               },
               {
@@ -898,12 +898,12 @@
                 "representation": "DESIRED",
                 "schemaVersion": 1,
                 "encoding": "bson",
-                "definitionSha256": "e017d63c3e4627b8b63a2de084f9d60bb50d583c6a3507a11ae588c8055bb30f",
+                "definitionSha256": "54f6390ed64ee036fe2ec5a4ad42f9e5a7d47dfbdb0cf5d126f7ac28b2333104",
                 "canonicalFormat": "ptah.run/mongodb/index/projection-v1",
                 "sourceFormats": [
                   "HCL"
                 ],
-                "definitionJson": "eyJlbmNvZGluZyI6Im9uZSBCU09OIGRvY3VtZW50OyBkb2N1bWVudHMgYSBwZXJzb24gcmVhZHMgb3Igd3JpdGVzIGFyZSBjYW5vbmljYWwgRXh0ZW5kZWQgSlNPTiB2MiIsImtpbmQiOiJwdGFoLnJ1bi9tb25nb2RiL2luZGV4IiwicGF5bG9hZCI6eyJzcGVjIjoidGhlIGluZGV4IHNwZWNpZmljYXRpb24gYXMgY3JlYXRlSW5kZXhlcyB0YWtlcyBpdCBhbmQgbGlzdEluZGV4ZXMgcmVwb3J0cyBpdDsgYSBkZWNsYXJhdGlvbiBsZWF2ZXMgb3V0IHYsIGFuZCBpdHMgbmFtZSwgd2hlbiBwcmVzZW50LCBlcXVhbHMgdGhlIHJlZmVyZW5jZSdzIn0sInByb2plY3Rpb24iOiJwdGFoLnJ1bi9tb25nb2RiL2luZGV4L3Byb2plY3Rpb24tdjEiLCJyZWZlcmVuY2UiOiJlbmdpbmUgbW9uZ29kYiwgZGF0YWJhc2UsIHRoZSBjb2xsZWN0aW9uIGFzIHRoZSBvbmx5IHBhdGggY29tcG9uZW50LCBhbmQgdGhlIGluZGV4IG5hbWUiLCJyZXByZXNlbnRhdGlvbiI6IkRFU0lSRUQiLCJzY2hlbWFWZXJzaW9uIjoxfQ==",
+                "definitionJson": "eyJlbmNvZGluZyI6Im9uZSBCU09OIGRvY3VtZW50OyBkb2N1bWVudHMgYSBwZXJzb24gcmVhZHMgb3Igd3JpdGVzIGFyZSBjYW5vbmljYWwgRXh0ZW5kZWQgSlNPTiB2MiIsImtpbmQiOiJwdGFoLnJ1bi9tb25nb2RiL2luZGV4IiwicGF5bG9hZCI6eyJhYnNlbnQiOiJkZXNpcmVkIHZhbHVlcyBvbmx5OiB0cnVlLCBhbG9uZSBpbiB0aGUgcGF5bG9hZCwgd2hlbiB0aGUgZGVjbGFyYXRpb24gc3RhdGVzIHRoYXQgdGhlIG9iamVjdCBtdXN0IG5vdCBleGlzdCIsInNwZWMiOiJ0aGUgaW5kZXggc3BlY2lmaWNhdGlvbiBhcyBjcmVhdGVJbmRleGVzIHRha2VzIGl0IGFuZCBsaXN0SW5kZXhlcyByZXBvcnRzIGl0OyBhIGRlY2xhcmF0aW9uIGxlYXZlcyBvdXQgdiwgYW5kIGl0cyBuYW1lLCB3aGVuIHByZXNlbnQsIGVxdWFscyB0aGUgcmVmZXJlbmNlJ3MifSwicHJvamVjdGlvbiI6InB0YWgucnVuL21vbmdvZGIvaW5kZXgvcHJvamVjdGlvbi12MSIsInJlZmVyZW5jZSI6ImVuZ2luZSBtb25nb2RiLCBkYXRhYmFzZSwgdGhlIGNvbGxlY3Rpb24gYXMgdGhlIG9ubHkgcGF0aCBjb21wb25lbnQsIGFuZCB0aGUgaW5kZXggbmFtZSIsInJlcHJlc2VudGF0aW9uIjoiREVTSVJFRCIsInNjaGVtYVZlcnNpb24iOjF9",
                 "displayName": "MongoDB index"
               }
             ]
@@ -1219,6 +1219,54 @@
       "representation": "OBSERVED",
       "schema_version": 1,
       "definition_sha256": "4888d5ef94adc2cf63ab998a4b136973ce198510f94d16b0403acd8fa0aefbea"
+    },
+    {
+      "owner": "github.com/stokaro/ptah-mongodb-plugin",
+      "engine": "mongodb",
+      "kind": "ptah.run/mongodb/collection",
+      "representation": "DESIRED",
+      "schema_version": 1,
+      "definition_sha256": "c8ebdafd5612b54689fc81d7bb97f4abe59ed24581ed3b9823e0fb370100570c"
+    },
+    {
+      "owner": "github.com/stokaro/ptah-mongodb-plugin",
+      "engine": "mongodb",
+      "kind": "ptah.run/mongodb/collection",
+      "representation": "OBSERVED",
+      "schema_version": 1,
+      "definition_sha256": "cda6fdf51292fd730e665879bce6a54c18083fdeabc6289cd23c52ec818f0556"
+    },
+    {
+      "owner": "github.com/stokaro/ptah-mongodb-plugin",
+      "engine": "mongodb",
+      "kind": "ptah.run/mongodb/index",
+      "representation": "DESIRED",
+      "schema_version": 1,
+      "definition_sha256": "54f6390ed64ee036fe2ec5a4ad42f9e5a7d47dfbdb0cf5d126f7ac28b2333104"
+    },
+    {
+      "owner": "github.com/stokaro/ptah-mongodb-plugin",
+      "engine": "mongodb",
+      "kind": "ptah.run/mongodb/index",
+      "representation": "OBSERVED",
+      "schema_version": 1,
+      "definition_sha256": "b2b15195e4563b4bc076b6e95edcdd732dd9a37e4d2cfe37ee0f3c6d1b73387b"
+    },
+    {
+      "owner": "github.com/stokaro/ptah-mongodb-plugin",
+      "engine": "mongodb",
+      "kind": "ptah.run/mongodb/view",
+      "representation": "DESIRED",
+      "schema_version": 1,
+      "definition_sha256": "d4e823a0c7787324cb524a4d96722479788654f4504925e61ba6cb022dc80185"
+    },
+    {
+      "owner": "github.com/stokaro/ptah-mongodb-plugin",
+      "engine": "mongodb",
+      "kind": "ptah.run/mongodb/view",
+      "representation": "OBSERVED",
+      "schema_version": 1,
+      "definition_sha256": "5561c8ec17e6086b90f19e26ba52342d8356970e3bcc95397aaf3044802cee0d"
     }
   ],
   "live": {

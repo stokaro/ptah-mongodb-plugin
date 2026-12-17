@@ -100,7 +100,8 @@ func newRun(providerID string, request *protocol.PlanFeaturesRequest) (*run, err
 }
 
 // objects decodes the captured records of one side, keyed by their local
-// subject.
+// subject. A desired value that declares its object absent is no object of
+// the desired state and is left out.
 func objects(state *protocol.ComparisonState, side model.Side) (map[model.Subject]model.Object, error) {
 	out := make(map[model.Subject]model.Object, len(state.GetRecords()))
 	for _, record := range state.GetRecords() {
@@ -112,7 +113,9 @@ func objects(state *protocol.ComparisonState, side model.Side) (map[model.Subjec
 		if err != nil {
 			return nil, fmt.Errorf("%w: %s: %w", ErrRequest, subject.Local(), err)
 		}
-		out[subject.Local()] = object
+		if !object.Absent {
+			out[subject.Local()] = object
+		}
 	}
 	return out, nil
 }

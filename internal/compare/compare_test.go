@@ -107,11 +107,13 @@ func coverage(representation protocol.ValueInput_Representation, state protocol.
 
 // sides are the two sides of a comparison. absent are the objects the
 // declaration declares absent, which it states as subject knowledge and
-// not as records; unread are the objects the server holds and the
+// not as records, and gone the ones it declares absent by an absent value,
+// as a decoded absent = true does; unread are the objects the server holds and the
 // inspection does not describe.
 type sides struct {
 	desired, current           []object
 	absent, unread             []object
+	gone                       []object
 	desiredKnown, currentKnown protocol.ModelKnowledge_State
 	exclusions                 []*protocol.ComparisonExclusion
 }
@@ -134,9 +136,19 @@ func request(c *qt.C, s sides) *protocol.CompareModelsRequest {
 			Kind: o.kind, Subject: o.subject().Identity(), Knowledge: &protocol.ModelKnowledge{State: protocol.ModelKnowledge_UNREPRESENTABLE, Reason: "the test does not describe it"},
 		})
 	}
+	desiredRecords := records(c, s.desired, false)
+	for _, o := range s.gone {
+		payload, err := model.AbsentPayload()
+		c.Assert(err, qt.IsNil)
+		owner := o.subject().Local().Reference()
+		desiredRecords = append(desiredRecords, &protocol.ComparisonRecord{
+			Subject: o.subject().Local().Identity(), Kind: o.kind,
+			Value: &protocol.NormalizedValue{Value: &protocol.Envelope{Kind: o.kind, Payload: payload, Owner: owner}, NormalizedOwner: owner},
+		})
+	}
 	return &protocol.CompareModelsRequest{
 		Engine: model.Engine, ComparisonId: "objects", Kinds: model.ObjectKinds, Exclusions: s.exclusions, DatabasePath: database,
-		Desired: &protocol.ComparisonState{Representation: protocol.ValueInput_DESIRED, Records: records(c, s.desired, false), Coverage: desired},
+		Desired: &protocol.ComparisonState{Representation: protocol.ValueInput_DESIRED, Records: desiredRecords, Coverage: desired},
 		Current: &protocol.ComparisonState{Representation: protocol.ValueInput_OBSERVED, Records: records(c, s.current, true), Coverage: current},
 	}
 }
@@ -292,6 +304,33 @@ func TestCompare_HappyPath(t *testing.T) {
 				desiredKnown: complete, currentKnown: complete,
 			},
 			[]string{"drop collection logs", "drop view active", "drop index users/email_1"},
+		},
+		{
+			"objects declared absent by absent values",
+			sides{
+				current: append([]object{view("active", activeView), collection("logs", `{}`), index("logs", "_id_", idIndex)}, usersCurrent...),
+				desired: []object{collection("users", validator)},
+				gone: []object{collection("logs", ""), view("active", ""), index("users", "email_1", ""), collection("gone", ""), view("missing", ""),
+					index("users", "gone_1", "")},
+				desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"drop collection logs", "drop view active", "drop index users/email_1"},
+		},
+		{
+			"an absent value and absent knowledge of one subject",
+			sides{
+				current: []object{collection("logs", `{}`)}, gone: []object{collection("logs", "")}, absent: []object{collection("logs", "")},
+				desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"drop collection logs"},
+		},
+		{
+			"an absent value of an object the inspection does not describe",
+			sides{
+				gone:   []object{collection("secret", ""), index("hidden", "a_1", "")},
+				unread: []object{collection("secret", ""), index("hidden", "a_1", "")}, desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"undecided collection secret", "undecided index hidden/a_1"},
 		},
 		{
 			// The collection's drop removes the index; the index's own drop
@@ -708,6 +747,28 @@ func TestCompare_EmptyParts(t *testing.T) {
 			c.Assert(summary(c, result), qt.DeepEquals, test.want)
 		})
 	}
+}
+
+// A drop of an object only the server holds names it as the current record
+// does, database included: a host relates each change to a record it sent
+// by that identity.
+func TestCompare_DropIdentity(t *testing.T) {
+	c := testcheck.New(t)
+	request := request(c, sides{
+		current:      append([]object{index("users", "name_1", `{"v":{"$numberInt":"2"},"key":{"name":{"$numberInt":"1"}},"name":"name_1"}`)}, usersCurrent...),
+		desired:      []object{owning("users", validator), index("users", "email_1", emailDecl)},
+		desiredKnown: complete, currentKnown: complete,
+	})
+	for _, record := range request.GetCurrent().GetRecords() {
+		record.Subject.Database = &protocol.ComparisonPart{Source: database, Normalized: database}
+	}
+
+	result, err := compare.Comparer{ProviderID: "example.org/mongodb"}.Compare(request)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(result.GetChanges(), qt.HasLen, 1)
+	c.Assert(result.GetChanges()[0].GetSubject().GetDatabase().GetNormalized(), qt.Equals, database)
+	c.Assert(identityLabel(result.GetChanges()[0].GetSubject()), qt.Equals, "users/name_1")
 }
 
 // A change value is a complete envelope: the change kind, the owner, the

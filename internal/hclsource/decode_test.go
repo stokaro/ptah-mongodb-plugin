@@ -131,8 +131,9 @@ func TestDecode_Trace(t *testing.T) {
 }
 
 // A block that sets absent = true declares that its object must not exist:
-// the fragment carries no value, and the document's coverage states the
-// subject absent, beside what the other blocks declare.
+// its fragment carries the absent value, {absent: true}, which a host
+// carries as it carries any declared value, beside what the other blocks
+// declare.
 func TestDecode_Absent(t *testing.T) {
 	c := testcheck.New(t)
 
@@ -143,20 +144,18 @@ func TestDecode_Absent(t *testing.T) {
 		block(hclsource.CollectionBlock, "users", 8, []entry{{"absent", boolean(false)}}),
 	)
 
-	document := result.GetDocuments()[0]
-	var fragments []string
-	for _, fragment := range document.GetFragments() {
-		fragments = append(fragments, fmt.Sprintf("%s %d", fragment.GetId(), len(fragment.GetValues())))
+	var values []string
+	for _, fragment := range result.GetDocuments()[0].GetFragments() {
+		for _, value := range fragment.GetValues() {
+			reference, err := model.ParseReference(value.GetValue().GetValue().GetOwner())
+			c.Assert(err, qt.IsNil)
+			values = append(values, fmt.Sprintf("%s %s %s", fragment.GetId(), reference, value.GetValue().GetCanonicalProjection()))
+		}
 	}
-	c.Assert(fragments, qt.DeepEquals, []string{"f0 0", "f1 0", "f2 0", "f3 1"})
-	var subjects []string
-	for _, subject := range document.GetCoverage().GetSubjects() {
-		reference, err := model.ParseReference(subject.GetSubject())
-		c.Assert(err, qt.IsNil)
-		subjects = append(subjects, reference.String()+" "+subject.GetKnowledge().GetState().String())
-	}
-	c.Assert(subjects, qt.DeepEquals, []string{
-		`collection "logs" ABSENT`, `view "active" ABSENT`, `index "email_1" on collection "users" ABSENT`, `collection "users" COMPLETE`,
+	c.Assert(values, qt.DeepEquals, []string{
+		`f0 collection "logs" {"absent":true}`, `f1 view "active" {"absent":true}`, `f2 index "email_1" on collection "users" {"absent":true}`,
+		`f3 collection "users" {"changeStreamPreAndPostImages":{"enabled":false},"prepareConstraintValidationLevel":false,"shape":"standard",` +
+			`"validationAction":"error","validationLevel":"strict","validator":{}}`,
 	})
 }
 

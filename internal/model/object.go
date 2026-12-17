@@ -2,17 +2,53 @@ package model
 
 import (
 	"fmt"
+	"slices"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
+
+	"github.com/stokaro/ptah-mongodb-plugin/internal/codec"
 )
 
 // Object is one decoded value of an object kind: exactly one of Collection,
-// View and Index is set, the one Subject.Kind names.
+// View and Index is set, the one Subject.Kind names, or none when the value
+// declares the object absent.
 type Object struct {
 	Subject    Subject
 	Collection *Collection
 	View       *View
 	Index      *Index
+	// Absent is set on a desired value that declares the object must not
+	// exist. It carries no definition.
+	Absent bool
+}
+
+// absentField is the only field of an absent value's payload.
+const absentField = "absent"
+
+// AbsentPayload returns the payload of a desired value that declares its
+// object absent: {absent: true}, the same for every kind. A declaration
+// states absence as a value rather than as coverage, since a host reads
+// the values a source declares and may never ask for its coverage.
+func AbsentPayload() ([]byte, error) {
+	return codec.EncodePayload(bson.D{{Key: absentField, Value: true}})
+}
+
+// absentValue reports whether payload is an absent value. A payload that
+// names absent with anything beside it, or with another value than true,
+// is refused.
+func absentValue(payload []byte) (bool, error) {
+	doc, err := codec.DecodePayload(payload)
+	if err != nil {
+		return false, fmt.Errorf("%w: %w", ErrPayload, err)
+	}
+	value, named := lookup(doc, absentField)
+	if !named {
+		return false, nil
+	}
+	if flag, ok := value.BooleanOK(); !ok || !flag || len(elements(doc)) != 1 {
+		return false, fmt.Errorf("%w: an absent value is {absent: true} and carries nothing else", ErrPayload)
+	}
+	return true, nil
 }
 
 // Side says where a value comes from: a declaration or the server.
@@ -32,6 +68,20 @@ const (
 func DecodeObject(subject Subject, payload []byte, side Side) (Object, error) {
 	observed := side == Observed
 	object := Object{Subject: subject}
+	absent, err := absentValue(payload)
+	switch {
+	case err != nil:
+		return Object{}, err
+	case absent && observed:
+		return Object{}, fmt.Errorf("%w: an observed value is never absent; the server holds the object it describes", ErrPayload)
+	case absent && subject.Kind == KindIndex && subject.Name == IDIndexName:
+		return Object{}, fmt.Errorf("%w: the %s index exists with its collection and is never declared absent", ErrDeclaration, IDIndexName)
+	case absent && !slices.Contains(ObjectKinds, subject.Kind):
+		return Object{}, fmt.Errorf("%w: kind %q is not a MongoDB object kind", ErrReference, subject.Kind)
+	case absent:
+		object.Absent = true
+		return object, nil
+	}
 	switch subject.Kind {
 	case KindCollection:
 		collection, err := DecodeCollection(payload, side)
@@ -80,6 +130,9 @@ func DecodeObject(subject Subject, payload []byte, side Side) (Object, error) {
 // alone; a comparison projects it again with its collection's collation.
 func (o Object) Project() bson.Raw {
 	switch {
+	case o.Absent:
+		absent, _ := bson.Marshal(bson.D{{Key: absentField, Value: true}})
+		return absent
 	case o.Collection != nil:
 		return o.Collection.Project()
 	case o.View != nil:

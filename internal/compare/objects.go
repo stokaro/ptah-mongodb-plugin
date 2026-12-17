@@ -171,7 +171,7 @@ func (r *comparison) timeSeriesCollection(subject model.Subject) bool {
 func (r *comparison) compareDesiredOnly(subject model.Subject, desired entry) {
 	state := knowledge(r.current.coverage, subject.Kind, subject.Identity(), r.database)
 	if !known(state.GetState()) {
-		r.undecide(subject, "the server was not inspected for it: "+state.GetReason())
+		r.undecide(subject, "the inspection does not describe it: "+state.GetReason())
 		return
 	}
 	switch subject.Kind {
@@ -272,7 +272,7 @@ func (r *comparison) compareCurrentOnly(subject model.Subject, current entry) {
 			return
 		}
 	}
-	r.plan(subject, model.Change{Action: model.ActionDrop, Before: current.payload})
+	r.changes = append(r.changes, planned{subject: subject, change: model.Change{Action: model.ActionDrop, Before: current.payload}, identity: current.identity})
 }
 
 func withoutAll(fields, remove []string) []string {

@@ -69,16 +69,6 @@ func (d Decoder) document(document *protocol.SourceDocument) (*protocol.DecodedS
 			return nil, err
 		}
 		seen = append(seen, declared{subject: subject, at: at, block: b, absent: object.absent, renamedFrom: object.renamedFrom})
-		if object.absent {
-			// No value: the fragment declares that the object does not
-			// exist, which its subject's knowledge states.
-			decoded.Fragments = append(decoded.Fragments, &protocol.DecodedSourceFragment{Id: fragment.GetId()})
-			decoded.Coverage.Subjects = append(decoded.Coverage.Subjects, &protocol.ModelSubjectCoverage{
-				Kind: subject.Kind, Subject: subject.Reference(), NormalizedSubject: subject.Reference(),
-				Knowledge: &protocol.ModelKnowledge{State: protocol.ModelKnowledge_ABSENT},
-			})
-			continue
-		}
 		envelope := values.Envelope(d.ProviderID, protocol.ValueInput_DESIRED, subject.Kind, subject, payload)
 		normalized, err := values.Normalize(&protocol.ValueInput{Id: fragment.GetId(), Representation: protocol.ValueInput_DESIRED, Value: envelope})
 		if err != nil {
@@ -148,7 +138,11 @@ func collides(seen []declared, subject model.Subject, b *block) error {
 }
 
 // fragmentObject is the object a fragment declares: its subject, its
-// payload and the block that declares it. An absent object has no payload.
+// payload and the block that declares it. An absent object's payload is the
+// absent value, which a host carries as it carries any declared value: Ptah
+// reads the values of an HCL document and asks for its coverage only when
+// a header limits it, so absence stated as coverage would never reach a
+// comparison.
 type fragmentObject struct {
 	subject     model.Subject
 	payload     []byte
@@ -176,7 +170,11 @@ func decodeFragment(file string, fragment *protocol.SourceFragment) (fragmentObj
 	}
 	if absent {
 		subject, err := absentSubject(b)
-		return checkSubject(fragmentObject{subject: subject, block: b, absent: true}, err)
+		if err != nil {
+			return fragmentObject{}, err
+		}
+		payload, err := model.AbsentPayload()
+		return checkSubject(fragmentObject{subject: subject, payload: payload, block: b, absent: true}, err)
 	}
 	var (
 		subject model.Subject

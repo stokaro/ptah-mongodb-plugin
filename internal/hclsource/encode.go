@@ -89,7 +89,9 @@ func collections(request *protocol.EncodeSourceRequest) (owners, error) {
 		if err != nil {
 			return nil, err
 		}
-		out[subject.Name] = *object.Collection
+		if !object.Absent {
+			out[subject.Name] = *object.Collection
+		}
 	}
 	return out, nil
 }
@@ -100,6 +102,8 @@ func (o owners) encodeValue(subject model.Subject, payload []byte) (*protocol.So
 		return nil, err
 	}
 	switch {
+	case object.Absent:
+		return encodeAbsent(subject), nil
 	case object.Collection != nil:
 		return encodeCollection(subject, *object.Collection)
 	case object.View != nil:
@@ -340,6 +344,19 @@ func idKey(key bson.Raw) bool {
 	}
 	direction, ok := wholeNumber(elements[0].Value())
 	return ok && direction == 1
+}
+
+// encodeAbsent writes the block of an object declared absent: absent = true,
+// and the collection of an index. An export of a database writes none,
+// since every object it reads exists.
+func encodeAbsent(subject model.Subject) *protocol.SourceBlock {
+	blocks := map[string]string{model.KindCollection: CollectionBlock, model.KindView: ViewBlock, model.KindIndex: IndexBlock}
+	w := newWriter(blocks[subject.Kind], subject.Name)
+	if subject.Kind == model.KindIndex {
+		w.text("collection", subject.Collection)
+	}
+	w.flag(absentAttribute, true)
+	return w.block
 }
 
 func encodeView(subject model.Subject, options bson.Raw) (*protocol.SourceBlock, error) {

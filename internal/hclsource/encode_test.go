@@ -125,6 +125,33 @@ func TestEncode_Ownership(t *testing.T) {
 	c.Assert(canonical(c, back[0].GetValue().GetPayload()), qt.Equals, canonical(c, schema[0].GetValue().GetPayload()))
 }
 
+// A value that declares its object absent is written as absent = true, with
+// the collection of an index, and reads back as the same absent value.
+func TestEncode_Absent(t *testing.T) {
+	c := testcheck.New(t)
+	schema := decoded(decode(c,
+		block(hclsource.CollectionBlock, "logs", 1, []entry{{"absent", boolean(true)}}),
+		block(hclsource.ViewBlock, "active", 3, []entry{{"absent", boolean(true)}}),
+		block(hclsource.IndexBlock, "email_1", 5, []entry{{"collection", text("users")}, {"absent", boolean(true)}}),
+	))
+
+	encoded := encode(c, schema)
+
+	var blocks []string
+	for _, fragment := range encoded.GetFragments() {
+		b := fragment.GetFragment().GetBlock()
+		line := b.GetType() + " " + b.GetLabels()[0].GetValue()
+		for _, e := range b.GetAttributes().GetEntries() {
+			line += fmt.Sprintf(" %s=%s%t", e.GetKey(), e.GetValue().GetText(), e.GetValue().GetBoolean())
+		}
+		blocks = append(blocks, line)
+	}
+	c.Assert(blocks, qt.DeepEquals, []string{
+		"mongodb_collection logs absent=true", "mongodb_view active absent=true", "mongodb_index email_1 collection=usersfalse absent=true",
+	})
+	c.Assert(projections(c, readBack(c, encoded)), qt.DeepEquals, projections(c, schema))
+}
+
 // Documents are written as indented canonical Extended JSON, which the
 // host's writer can spell as a heredoc, and a pipeline keeps its order.
 func TestEncode_Documents(t *testing.T) {
