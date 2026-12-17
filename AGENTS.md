@@ -2,6 +2,9 @@
 
 This repository provides Ptah's executable provider for MongoDB. Build,
 test, and release procedures live in the [README](README.md#build-and-test).
+The user documentation lives in [`docs/`](docs/README.md), which Ptah publishes
+on docs.ptah.run; a change to behavior a page describes updates that page in
+the same pull request.
 
 ## Code and tests
 
