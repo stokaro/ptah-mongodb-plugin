@@ -51,7 +51,7 @@ shasum -a 256 bin/ptah-plugin-mongodb
     "executable": "/absolute/path/to/bin/ptah-plugin-mongodb",
     "sha256": "<the digest>",
     "provider_id": "github.com/stokaro/ptah-mongodb-plugin",
-    "engines": [{"id": "mongodb"}]
+    "engines": [{"id": "mongodb", "aliases": ["mongodb+srv"]}]
   }]
 }
 ```
