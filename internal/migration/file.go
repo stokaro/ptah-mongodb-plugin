@@ -217,6 +217,7 @@ func readUnit(providerID string, value bson.RawValue) (*protocol.Envelope, error
 	case op == NativeOp:
 		return readNative(providerID, doc)
 	case docop.IsOp(op):
+		// Parse is the validation Execute runs on the unit's payload.
 		operation, err := docop.Parse(doc)
 		if err != nil {
 			return nil, err

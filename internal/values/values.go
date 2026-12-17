@@ -82,7 +82,9 @@ func Normalize(input *protocol.ValueInput) (*protocol.NormalizedValue, error) {
 }
 
 // Operation reads an operation envelope: an operation of its owner's kind,
-// on its owner, or a rename to it.
+// in the provider's layout and encoding, on its owner, or a rename to it.
+// Execute reads a unit with it, and so does the split of a migration file,
+// so a file the split accepts holds no unit Execute would refuse.
 func Operation(envelope *protocol.Envelope) (model.Operation, error) {
 	subject, err := model.ParseReference(envelope.GetOwner())
 	if err != nil {
@@ -90,6 +92,9 @@ func Operation(envelope *protocol.Envelope) (model.Operation, error) {
 	}
 	if envelope.GetKind() != subject.Kind || envelope.GetDefinitionSha256() != model.Model(subject.Kind, protocol.ValueInput_OPERATION).GetDefinitionSha256() {
 		return model.Operation{}, fmt.Errorf("%w: the value is not an operation of its owner's kind", model.ErrPayload)
+	}
+	if envelope.GetSchemaVersion() != model.SchemaVersion || envelope.GetEncoding() != codec.PayloadEncoding {
+		return model.Operation{}, fmt.Errorf("%w: the operation is not in the layout and encoding of the provider's model", model.ErrPayload)
 	}
 	op, err := model.DecodeOperation(subject.Kind, envelope.GetPayload())
 	if err != nil {

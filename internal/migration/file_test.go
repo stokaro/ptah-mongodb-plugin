@@ -17,7 +17,9 @@ import (
 	"github.com/stokaro/ptah-mongodb-plugin/internal/codec"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/docop"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/migration"
+	"github.com/stokaro/ptah-mongodb-plugin/internal/model"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/testcheck"
+	"github.com/stokaro/ptah-mongodb-plugin/internal/values"
 )
 
 const providerID = backend.ProviderID
@@ -116,8 +118,11 @@ func TestSplit_FailurePath_Body(t *testing.T) {
 }
 
 // A unit the format does not hold is refused, its range the unit's text.
+// A native unit is read as Execute reads it, so a file whose unit Execute
+// would refuse is refused whole, and the units before it never run.
 func TestSplit_FailurePath_Unit(t *testing.T) {
-	const good = `{"op": "assert", "collection": "users", "filter": {}, "expect": "exists"}`
+	const good = `{"op": "insert", "collection": "users", "documents": [{"_id": "a"}]}`
+	digest := model.Model(model.KindIndex, protocol.ValueInput_OPERATION).GetDefinitionSha256()
 	tests := []struct {
 		name   string
 		unit   string
@@ -125,7 +130,7 @@ func TestSplit_FailurePath_Unit(t *testing.T) {
 	}{
 		{"an unknown op", `{"op": "runCommand", "collection": "users"}`, `the unit's op is none of insert, update, delete, assert, backfill and native`},
 		{"no op", `{"collection": "users"}`, `the unit's op is none of insert, update, delete, assert, backfill and native`},
-		{"a unit that is not a document", `"insert"`, `a unit is a document`},
+		{"a unit that is not a document", `"assert"`, `a unit is a document`},
 		{"an unknown field", `{"op": "delete", "collection": "users", "filter": {}, "upsert": true}`, `invalid document operation: a delete holds a field it does not take`},
 		{"a repeated key in a unit", `{"op": "delete", "collection": "users", "collection": "other", "filter": {}}`, `a key repeats in one document`},
 		{"a relaxed number in a unit", `{"op": "assert", "collection": "users", "filter": {}, "count": 1}`, `the text is not canonical Extended JSON v2: .*`},
@@ -140,6 +145,18 @@ func TestSplit_FailurePath_Unit(t *testing.T) {
 		{"an owner with an unknown field", `{"op": "native", "kind": "ptah.run/mongodb/index", "schemaVersion": {"$numberLong": "1"}, "owner": {"table": "x"}, "payload": {}}`, `a native unit's owner holds a field the format does not define`},
 		{"a native unit with a context", `{"op": "native", "kind": "ptah.run/mongodb/index", "schemaVersion": {"$numberLong": "1"}, "context": {"database": "x"}, "payload": {}}`, `a native unit holds a field the format does not define`},
 		{"required features that are not strings", `{"op": "native", "kind": "ptah.run/mongodb/index", "schemaVersion": {"$numberLong": "1"}, "requiredFeatures": [{"$numberInt": "1"}], "payload": {}}`, `requiredFeatures is an array of strings`},
+		{"a native unit of no kind the provider plans", `{"op": "native", "kind": "ptah.run/mongodb/no-such-kind", "schemaVersion": {"$numberLong": "1"}, "payload": {"garbage": true}}`,
+			`invalid MongoDB object reference: the reference names another engine than mongodb`},
+		{"an owner of no kind the provider plans", indexUnit(`"owner": {"engine": "mongodb", "kind": "ptah.run/mongodb/no-such-kind", "name": "users"}`, digest, `{"garbage": true}`),
+			`invalid MongoDB object reference: kind "ptah.run/mongodb/no-such-kind" is not a MongoDB object kind`},
+		{"a payload that is not an operation", indexUnit(emailOwner, digest, `{"garbage": true}`), `invalid MongoDB payload: .*`},
+		{"an operation of another model", indexUnit(emailOwner, strings.Repeat("ab", 32), createEmail), `invalid MongoDB payload: the value is not an operation of its owner's kind`},
+		{"an operation of another layout", strings.Replace(indexUnit(emailOwner, digest, createEmail), `"1"`, `"2"`, 1),
+			`invalid MongoDB payload: the operation is not in the layout and encoding of the provider's model`},
+		{"an operation on another index than its owner", indexUnit(`"owner": {"engine": "mongodb", "kind": "ptah.run/mongodb/index", "path": ["users"], "name": "name_1"}`, digest, createEmail),
+			`invalid MongoDB payload: the operation acts on another object than its owner`},
+		{"an operation MongoDB would refuse", indexUnit(emailOwner, digest, `{"op": "createIndex", "collection": "users", "index": "email_1", "body": {"key": {}, "name": "email_1"}}`),
+			`invalid MongoDB declaration: an index has a nonempty key pattern`},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -157,6 +174,20 @@ func TestSplit_FailurePath_Unit(t *testing.T) {
 	}
 }
 
+// emailOwner is the owner of an index email_1 on users, and createEmail an
+// operation that creates it.
+const (
+	emailOwner  = `"owner": {"engine": "mongodb", "kind": "ptah.run/mongodb/index", "path": ["users"], "name": "email_1"}`
+	createEmail = `{"op": "createIndex", "collection": "users", "index": "email_1", "body": {"key": {"email": {"$numberInt": "1"}}, "name": "email_1"}}`
+)
+
+// indexUnit is the text of a native index unit with owner, the model digest
+// and payload.
+func indexUnit(owner, digest, payload string) string {
+	return `{"op": "native", "kind": "ptah.run/mongodb/index", "schemaVersion": {"$numberLong": "1"}, ` + owner +
+		`, "definitionSha256": "` + digest + `", "payload": ` + payload + `}`
+}
+
 // operationUnit returns the unit of the operation text.
 func operationUnit(c *qt.C, changeID, text string) *protocol.Unit {
 	doc, err := codec.ParseCanonical([]byte(text), codec.Payload)
@@ -168,23 +199,33 @@ func operationUnit(c *qt.C, changeID, text string) *protocol.Unit {
 	return &protocol.Unit{ChangeId: changeID, Body: &protocol.Unit_Native{Native: envelope}}
 }
 
-// nativeUnit returns a native unit of another kind, as a plan writes one.
+// nativeUnit returns a native unit of another kind, as a plan renders one:
+// an index creation whose partial filter holds a date and a decimal, which
+// the file writes in their canonical Extended JSON form.
 func nativeUnit(c *qt.C, changeID string, change func(*protocol.Envelope)) *protocol.Unit {
-	payload, err := bson.Marshal(bson.D{
-		{Key: "key", Value: bson.D{{Key: "email", Value: int32(1)}}},
-		{Key: "name", Value: "email_1"},
-		{Key: "unique", Value: true},
-		{Key: "partialFilterExpression", Value: bson.D{{Key: "at", Value: bson.D{{Key: "$gt", Value: bson.NewDateTimeFromTime(bson.DateTime(1767225600000).Time())}}}}},
-		{Key: "weight", Value: bson.NewDecimal128(0, 1)},
-	})
+	payload, err := (model.Operation{Op: model.OpCreateIndex, Collection: "users", Index: "email_1", Body: indexSpec(c, "email_1", bson.D{
+		{Key: "at", Value: bson.D{{Key: "$gt", Value: bson.DateTime(1767225600000)}}},
+		{Key: "weight", Value: bson.D{{Key: "$gte", Value: bson.NewDecimal128(0, 1)}}},
+	})}).Payload()
 	c.Assert(err, qt.IsNil)
-	envelope := &protocol.Envelope{
-		ProviderId: providerID, Kind: "ptah.run/mongodb/index", SchemaVersion: 1, Encoding: codec.PayloadEncoding, Payload: payload,
-		Owner:            &protocol.Reference{Engine: "mongodb", Database: "app", Kind: "ptah.run/mongodb/index", Path: []string{"users"}, Name: "email_1"},
-		RequiredFeatures: []string{"units.execute"}, DefinitionSha256: strings.Repeat("ab", 32),
-	}
+	subject := model.Subject{Kind: model.KindIndex, Database: "app", Collection: "users", Name: "email_1"}
+	envelope := values.Envelope(providerID, protocol.ValueInput_OPERATION, subject.Kind, subject, payload)
+	envelope.RequiredFeatures = []string{"units.execute"}
 	change(envelope)
 	return &protocol.Unit{ChangeId: changeID, Body: &protocol.Unit_Native{Native: envelope}}
+}
+
+// indexSpec is the specification of a unique index on email named name,
+// over the documents filter matches.
+func indexSpec(c *qt.C, name string, filter bson.D) bson.Raw {
+	spec, err := bson.Marshal(bson.D{
+		{Key: "key", Value: bson.D{{Key: "email", Value: int32(1)}}},
+		{Key: "name", Value: name},
+		{Key: "unique", Value: true},
+		{Key: "partialFilterExpression", Value: filter},
+	})
+	c.Assert(err, qt.IsNil)
+	return spec
 }
 
 func encodeRequest(direction protocol.EncodeMigrationRequest_Direction, units ...*protocol.Unit) *protocol.EncodeMigrationRequest {
@@ -198,7 +239,7 @@ func TestEncode_HappyPath(t *testing.T) {
 	request := encodeRequest(protocol.EncodeMigrationRequest_UP,
 		operationUnit(c, "0", `{"op": "insert", "collection": "plans", "documents": [{"_id": "free"}]}`),
 		nativeUnit(c, "1", func(*protocol.Envelope) {}),
-		nativeUnit(c, "2", func(e *protocol.Envelope) { e.Owner, e.RequiredFeatures, e.DefinitionSha256 = nil, nil, "" }),
+		nativeUnit(c, "2", func(e *protocol.Envelope) { e.Owner.Database, e.RequiredFeatures = "", nil }),
 		operationUnit(c, "3", `{"op": "backfill", "collection": "users", "filter": {"a": null}, "update": [{"$set": {"a": {"$numberInt": "1"}}}], "batchSize": {"$numberInt": "100"}, "converges": true}`),
 	)
 	body, refusal := migration.Encode(providerID, request.GetUnits())
@@ -264,7 +305,11 @@ func TestEncode_FailurePath(t *testing.T) {
 		// Extended JSON writes every NaN as "NaN", which reads back as Go's
 		// NaN; a payload holding another NaN would change on the way.
 		{"a payload that changes on the way", func(e *protocol.Envelope) {
-			e.Payload = bsoncore.NewDocumentBuilder().AppendDouble("weight", math.Float64frombits(0x7ff8000000000000)).Build()
+			filter := bsoncore.NewDocumentBuilder().AppendDouble("$gte", math.Float64frombits(0x7ff8000000000000)).Build()
+			spec := bsoncore.NewDocumentBuilder().AppendDocument("key", bsoncore.NewDocumentBuilder().AppendInt32("email", 1).Build()).
+				AppendString("name", "email_1").AppendDocument("partialFilterExpression", bsoncore.NewDocumentBuilder().AppendDocument("weight", filter).Build()).Build()
+			e.Payload = bsoncore.NewDocumentBuilder().AppendString("op", "createIndex").AppendString("collection", "users").
+				AppendString("index", "email_1").AppendDocument("body", spec).Build()
 		}, `the unit does not read back unchanged from the format`},
 	}
 	for _, tc := range tests {
