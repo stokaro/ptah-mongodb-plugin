@@ -109,6 +109,16 @@ type Snapshot struct {
 	// IndexesUnread names the collections whose listIndexes was refused for
 	// lack of privilege, in order.
 	IndexesUnread []string
+	// Reserved are the collections the provider keeps its own state in,
+	// each found with the layout the provider creates it with, ordered by
+	// name. Their indexes are not read.
+	Reserved []Reserved
+}
+
+// Reserved is one collection of the provider's own storage.
+type Reserved struct {
+	Name    string
+	Purpose model.StoragePurpose
 }
 
 // Read inspects database through catalog. It returns a complete snapshot or
@@ -213,6 +223,10 @@ func (s *Snapshot) addCollection(entry bson.Raw) (string, bool, error) {
 	if !ok {
 		options = bson.Raw{5, 0, 0, 0, 0}
 	}
+	if purpose := model.StorageCollection(name); purpose != model.NoStorage && OwnStorage(purpose, kind, options) {
+		s.Reserved = append(s.Reserved, Reserved{Name: name, Purpose: purpose})
+		return name, false, nil
+	}
 	var payload []byte
 	object := model.Object{Subject: subject}
 	switch kind {
@@ -276,9 +290,20 @@ func (s *Snapshot) unrepresentable(subject model.Subject, reason string) {
 	s.Unrepresentable = append(s.Unrepresentable, Unrepresentable{Subject: subject, Reason: reason})
 }
 
+// OwnStorage reports whether a listCollections entry of a storage name, its
+// type and options, is a collection the provider created for purpose: a
+// collection whose validator carries the provider's layout. A collection of
+// that name without it is an ordinary collection, which the provider
+// neither reads nor writes as its storage.
+func OwnStorage(purpose model.StoragePurpose, kind string, options bson.Raw) bool {
+	title, _ := options.Lookup("validator", "$jsonSchema", "title").StringValueOK()
+	return kind == "collection" && title == model.StorageLayout(purpose)
+}
+
 func (s *Snapshot) sort() {
 	slices.SortFunc(s.Records, func(a, b Record) int { return compareSubjects(a.Object.Subject, b.Object.Subject) })
 	slices.SortFunc(s.Unrepresentable, func(a, b Unrepresentable) int { return compareSubjects(a.Subject, b.Subject) })
+	slices.SortFunc(s.Reserved, func(a, b Reserved) int { return cmp.Compare(a.Name, b.Name) })
 }
 
 func compareSubjects(a, b model.Subject) int {

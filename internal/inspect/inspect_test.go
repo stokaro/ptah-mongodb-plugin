@@ -294,3 +294,53 @@ func TestRead_Unexpected(t *testing.T) {
 	c.Assert(err, qt.ErrorIs, inspect.ErrUnexpected)
 	c.Assert(snapshot, qt.DeepEquals, inspect.Snapshot{})
 }
+
+// A collection of a storage name that carries the provider's layout is
+// reserved, and its indexes are not read. One without the layout, or a
+// view of such a name, is an ordinary object.
+func TestRead_Reserved(t *testing.T) {
+	c := testcheck.New(t)
+	history := `{"validator":{"$jsonSchema":{"title":"ptah.run/mongodb history layout 1","bsonType":"object"}},"validationLevel":"strict","validationAction":"error"}`
+	cat := &catalog{
+		collections: []bson.Raw{
+			collectionEntry(c, "ptah.history", history),
+			collectionEntry(c, "ptah.checkpoints", `{}`),
+			doc(c, `{"name":"ptah.locks","type":"view","options":{"viewOn":"users","pipeline":[]},"info":{"readOnly":true}}`),
+		},
+		indexes:    map[string][]bson.Raw{"ptah.checkpoints": {idIndex(c)}},
+		indexesErr: map[string]error{"ptah.history": errBatch},
+	}
+
+	snapshot, err := inspect.Read(c.Context(), cat, "app", limits)
+
+	c.Assert(err, qt.IsNil)
+	c.Assert(snapshot.Reserved, qt.DeepEquals, []inspect.Reserved{{Name: "ptah.history", Purpose: model.HistoryStorage}})
+	c.Assert(subjects(snapshot), qt.DeepEquals, []string{
+		`collection "ptah.checkpoints" in database "app"`, `index "_id_" on collection "ptah.checkpoints" in database "app"`, `view "ptah.locks" in database "app"`,
+	})
+}
+
+// The layout is the validator's title and the collection's type together.
+func TestOwnStorage(t *testing.T) {
+	tests := []struct {
+		name    string
+		purpose model.StoragePurpose
+		kind    string
+		options string
+		want    bool
+	}{
+		{"the history layout", model.HistoryStorage, "collection", `{"validator":{"$jsonSchema":{"title":"ptah.run/mongodb history layout 1"}}}`, true},
+		{"the lock layout", model.LockStorage, "collection", `{"validator":{"$jsonSchema":{"title":"ptah.run/mongodb lock layout 1"}}}`, true},
+		{"the checkpoint layout", model.CheckpointStorage, "collection", `{"validator":{"$jsonSchema":{"title":"ptah.run/mongodb checkpoint layout 1"}}}`, true},
+		{"another purpose's layout", model.LockStorage, "collection", `{"validator":{"$jsonSchema":{"title":"ptah.run/mongodb history layout 1"}}}`, false},
+		{"another layout version", model.HistoryStorage, "collection", `{"validator":{"$jsonSchema":{"title":"ptah.run/mongodb history layout 2"}}}`, false},
+		{"no validator", model.HistoryStorage, "collection", `{}`, false},
+		{"a view", model.HistoryStorage, "view", `{"validator":{"$jsonSchema":{"title":"ptah.run/mongodb history layout 1"}}}`, false},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			c := testcheck.New(t)
+			c.Assert(inspect.OwnStorage(test.purpose, test.kind, doc(c, test.options)), qt.Equals, test.want)
+		})
+	}
+}
