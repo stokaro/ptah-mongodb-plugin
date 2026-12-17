@@ -36,10 +36,15 @@ func (d Decoder) Decode(request *protocol.DecodeSourceRequest) (*protocol.Decode
 	return result, nil
 }
 
-// declared is one decoded object and where it was declared.
+// declared is one decoded object, where it was declared, and what it says
+// beside its definition: that it must not exist, or the collection it is
+// renamed from.
 type declared struct {
-	subject model.Subject
-	at      string
+	subject     model.Subject
+	at          string
+	block       *block
+	absent      bool
+	renamedFrom string
 }
 
 func (d Decoder) document(document *protocol.SourceDocument) (*protocol.DecodedSourceDocument, error) {
@@ -63,7 +68,17 @@ func (d Decoder) document(document *protocol.SourceDocument) (*protocol.DecodedS
 		if err := collides(seen, subject, b); err != nil {
 			return nil, err
 		}
-		seen = append(seen, declared{subject: subject, at: at})
+		seen = append(seen, declared{subject: subject, at: at, block: b, absent: object.absent, renamedFrom: object.renamedFrom})
+		if object.absent {
+			// No value: the fragment declares that the object does not
+			// exist, which its subject's knowledge states.
+			decoded.Fragments = append(decoded.Fragments, &protocol.DecodedSourceFragment{Id: fragment.GetId()})
+			decoded.Coverage.Subjects = append(decoded.Coverage.Subjects, &protocol.ModelSubjectCoverage{
+				Kind: subject.Kind, Subject: subject.Reference(), NormalizedSubject: subject.Reference(),
+				Knowledge: &protocol.ModelKnowledge{State: protocol.ModelKnowledge_ABSENT},
+			})
+			continue
+		}
 		envelope := values.Envelope(d.ProviderID, protocol.ValueInput_DESIRED, subject.Kind, subject, payload)
 		normalized, err := values.Normalize(&protocol.ValueInput{Id: fragment.GetId(), Representation: protocol.ValueInput_DESIRED, Value: envelope})
 		if err != nil {
@@ -79,7 +94,44 @@ func (d Decoder) document(document *protocol.SourceDocument) (*protocol.DecodedS
 			Knowledge: &protocol.ModelKnowledge{State: protocol.ModelKnowledge_COMPLETE},
 		})
 	}
+	if err := consistent(seen); err != nil {
+		return nil, err
+	}
 	return decoded, nil
+}
+
+// consistent refuses declarations of one document that contradict each
+// other: an index on a collection declared absent, and a rename from a
+// collection or view the document declares, or from one another collection
+// is renamed from too.
+func consistent(seen []declared) error {
+	absent := make(map[string]bool)
+	declaredNames := make(map[string]bool)
+	for _, d := range seen {
+		if d.subject.Kind == model.KindIndex {
+			continue
+		}
+		declaredNames[d.subject.Name] = true
+		if d.absent && d.subject.Kind == model.KindCollection {
+			absent[d.subject.Name] = true
+		}
+	}
+	sources := make(map[string]declared)
+	for _, d := range seen {
+		switch {
+		case d.subject.Kind == model.KindIndex && !d.absent && absent[d.subject.Collection]:
+			return d.block.failAt("collection", "collection %q is declared absent, so no index of it can exist", d.subject.Collection)
+		case d.renamedFrom == "":
+		case declaredNames[d.renamedFrom]:
+			return d.block.failAt(renamedFromAttribute, "%q is declared in this document; a collection renamed from it cannot be declared beside it", d.renamedFrom)
+		default:
+			if earlier, twice := sources[d.renamedFrom]; twice {
+				return d.block.failAt(renamedFromAttribute, "%q is renamed to %q at %s too", d.renamedFrom, earlier.subject.Name, earlier.at)
+			}
+			sources[d.renamedFrom] = d
+		}
+	}
+	return nil
 }
 
 // collides refuses a second declaration of an object, and a collection and a
@@ -96,11 +148,13 @@ func collides(seen []declared, subject model.Subject, b *block) error {
 }
 
 // fragmentObject is the object a fragment declares: its subject, its
-// payload and the block that declares it.
+// payload and the block that declares it. An absent object has no payload.
 type fragmentObject struct {
-	subject model.Subject
-	payload []byte
-	block   *block
+	subject     model.Subject
+	payload     []byte
+	block       *block
+	absent      bool
+	renamedFrom string
 }
 
 func decodeFragment(file string, fragment *protocol.SourceFragment) (fragmentObject, error) {
@@ -116,10 +170,17 @@ func decodeFragment(file string, fragment *protocol.SourceFragment) (fragmentObj
 	if len(labels) == 0 || slices.Contains(labels, "") {
 		return fragmentObject{}, b.fail("a block names its object with one label")
 	}
+	absent, err := decodeAbsent(b)
+	if err != nil {
+		return fragmentObject{}, err
+	}
+	if absent {
+		subject, err := absentSubject(b)
+		return checkSubject(fragmentObject{subject: subject, block: b, absent: true}, err)
+	}
 	var (
 		subject model.Subject
 		payload []byte
-		err     error
 	)
 	switch source.GetType() {
 	case CollectionBlock:
@@ -133,9 +194,19 @@ func decodeFragment(file string, fragment *protocol.SourceFragment) (fragmentObj
 	default:
 		return fragmentObject{}, b.fail("the MongoDB engine claims no %s block", source.GetType())
 	}
+	object := fragmentObject{subject: subject, payload: payload, block: b}
+	if err == nil && subject.Kind == model.KindCollection {
+		object.renamedFrom, err = renamedFrom(b, payload)
+	}
+	return checkSubject(object, err)
+}
+
+// checkSubject refuses an object whose subject a schema may not name.
+func checkSubject(object fragmentObject, err error) (fragmentObject, error) {
 	if err != nil {
 		return fragmentObject{}, err
 	}
+	subject, b := object.subject, object.block
 	if _, err := model.ParseReference(subject.Reference()); err != nil {
 		return fragmentObject{}, b.fail("%s", firstLine(err))
 	}
@@ -145,7 +216,80 @@ func decodeFragment(file string, fragment *protocol.SourceFragment) (fragmentObj
 	if model.StorageCollection(subject.Namespace()) != model.NoStorage {
 		return fragmentObject{}, b.fail("%q holds the provider's migration state; a schema declares none", subject.Namespace())
 	}
-	return fragmentObject{subject: subject, payload: payload, block: b}, nil
+	return object, nil
+}
+
+// decodeAbsent reads the absent attribute. A block with absent = true
+// declares that its object must not exist, so it takes no other attribute,
+// but the collection of an index, and no child block; each is refused at
+// its position.
+func decodeAbsent(b *block) (bool, error) {
+	absent, _, err := b.flag(absentAttribute)
+	if err != nil || !absent {
+		return false, err
+	}
+	for _, entry := range b.source.GetAttributes().GetEntries() {
+		key := entry.GetKey()
+		if key == absentAttribute || key == "collection" && b.owner == IndexBlock {
+			continue
+		}
+		return false, b.failAt(key, "an absent %s takes no other attribute%s", shortBlock(b.owner), indexException(b.owner))
+	}
+	if children := b.source.GetChildren(); len(children) != 0 {
+		child := newBlock(b.file, children[0], b.owner, b.name)
+		return false, child.fail("an absent %s takes no %s block", shortBlock(b.owner), children[0].GetType())
+	}
+	return true, nil
+}
+
+func indexException(owner string) string {
+	if owner == IndexBlock {
+		return " but its collection"
+	}
+	return ""
+}
+
+// shortBlock names what a block declares: collection, view or index.
+func shortBlock(blockType string) string {
+	return strings.TrimPrefix(blockType, "mongodb_")
+}
+
+// absentSubject returns the subject of a block declared absent. The _id
+// index comes and goes with its collection and is never dropped on its own.
+func absentSubject(b *block) (model.Subject, error) {
+	switch b.owner {
+	case CollectionBlock:
+		return model.Subject{Kind: model.KindCollection, Name: b.name}, nil
+	case ViewBlock:
+		return model.Subject{Kind: model.KindView, Name: b.name}, nil
+	case IndexBlock:
+		collection, ok, err := b.text("collection")
+		if err != nil {
+			return model.Subject{}, err
+		}
+		if !ok {
+			return model.Subject{}, b.fail("an index names its collection")
+		}
+		if b.name == model.IDIndexName {
+			return model.Subject{}, b.fail("the %s index comes and goes with its collection; it is never dropped on its own", model.IDIndexName)
+		}
+		return model.Subject{Kind: model.KindIndex, Collection: collection, Name: b.name}, nil
+	default:
+		return model.Subject{}, b.fail("the MongoDB engine claims no %s block", b.owner)
+	}
+}
+
+// renamedFrom returns the collection a declared collection is renamed
+// from, which its payload carries, or "".
+func renamedFrom(b *block, payload []byte) (string, error) {
+	collection, err := model.DecodeCollection(payload, model.Desired)
+	if err != nil || collection.RenamedFrom == "" {
+		return "", err
+	}
+	if collection.RenamedFrom == b.name {
+		return "", b.failAt(renamedFromAttribute, "names the collection itself")
+	}
+	return collection.RenamedFrom, nil
 }
 
 func decodeCollection(b *block) ([]byte, error) {
@@ -193,7 +337,43 @@ func decodeCollection(b *block) ([]byte, error) {
 			options = append(options, bson.E{Key: f.bson, Value: doc})
 		}
 	}
-	return model.Collection{Options: marshal(options)}.Payload()
+	collection := model.Collection{Options: marshal(options)}
+	if err := ownership(b, &collection); err != nil {
+		return nil, err
+	}
+	return collection.Payload()
+}
+
+// ownership reads what a collection declaration owns besides its options:
+// all its indexes or the declared ones, and the collection it is renamed
+// from. A time-series collection's indexes are not managed and it is not
+// renamed, so it takes neither.
+func ownership(b *block, collection *model.Collection) error {
+	indexes, hasIndexes, err := b.text(indexesAttribute)
+	if err != nil {
+		return err
+	}
+	timeSeries := collection.Shape() == model.ShapeTimeSeries
+	switch {
+	case !hasIndexes:
+	case indexes != model.IndexesDeclared && indexes != model.IndexesAll:
+		return b.failAt(indexesAttribute, "is %q or %q", model.IndexesDeclared, model.IndexesAll)
+	case timeSeries:
+		return b.failAt(indexesAttribute, "indexes of a time-series collection are not managed")
+	}
+	collection.AllIndexes = indexes == model.IndexesAll
+	source, renamed, err := b.text(renamedFromAttribute)
+	if err != nil || !renamed {
+		return err
+	}
+	if timeSeries {
+		return b.failAt(renamedFromAttribute, "the provider does not rename a time-series collection")
+	}
+	if err := model.ValidateRenameSource(source); err != nil {
+		return b.failAt(renamedFromAttribute, "%s", strings.TrimPrefix(firstLine(err), model.ErrDeclaration.Error()+": "))
+	}
+	collection.RenamedFrom = source
+	return nil
 }
 
 // maxCappedSize is the bound collMod and create put on a capped size: less

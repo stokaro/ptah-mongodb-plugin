@@ -40,6 +40,12 @@ type Server interface {
 	Namespace(ctx context.Context, name string) (connect.Namespace, bool, error)
 	Index(ctx context.Context, collection, name string) (bson.Raw, bool, error)
 	Dispatch(ctx context.Context, command bson.D) (bson.Raw, error)
+	// DispatchAdmin sends a command that runs against the admin database,
+	// once, as Dispatch does.
+	DispatchAdmin(ctx context.Context, command bson.D) (bson.Raw, error)
+	// DatabaseName returns the session's database, which a command run
+	// against the admin database names.
+	DatabaseName() string
 }
 
 // Effect is what one unit did.
@@ -157,7 +163,11 @@ func runOperation(ctx context.Context, server Server, operation model.Operation)
 	if reason != "" {
 		return notApplied(reason)
 	}
-	reply, err := server.Dispatch(ctx, command(operation, uuid))
+	dispatch := server.Dispatch
+	if operation.Op == model.OpRenameCollection {
+		dispatch = server.DispatchAdmin
+	}
+	reply, err := dispatch(ctx, command(operation, uuid, server.DatabaseName()))
 	var refused *connect.RefusedError
 	switch {
 	case errors.As(err, &refused):
@@ -232,6 +242,11 @@ func describe(o model.Operation) string {
 		return fmt.Sprintf("%s of index %q on collection %q", o.Op, o.Index, o.Collection)
 	case model.KindView:
 		return fmt.Sprintf("%s of view %q", o.Op, o.Collection)
+	case model.KindCollection:
+		if o.Op == model.OpRenameCollection {
+			return fmt.Sprintf("%s of collection %q to %q", o.Op, o.Collection, o.To)
+		}
+		fallthrough
 	default:
 		return fmt.Sprintf("%s of collection %q", o.Op, o.Collection)
 	}
@@ -322,14 +337,16 @@ func refuseServer(ctx context.Context, server Server, units []Unit) string {
 			continue
 		}
 		if !atLeast(identity.Version, operation.Expect.Server) {
-			return fmt.Sprintf("%s needs MongoDB %s or later, and the server is %s", describe(operation), operation.Expect.Server, line(identity.Version))
+			return fmt.Sprintf("%s is unavailable on this server: it needs MongoDB %s or later, and the server is %s",
+				describe(operation), operation.Expect.Server, line(identity.Version))
 		}
 		fcv, err := server.CompatibilityVersion(ctx)
 		if err != nil {
 			return describe(operation) + " needs feature compatibility version " + operation.Expect.Server + ", which could not be read: " + cause(err)
 		}
 		if !atLeast(fcv, operation.Expect.Server) {
-			return fmt.Sprintf("%s needs feature compatibility version %s, and the server's is %s", describe(operation), operation.Expect.Server, line(fcv))
+			return fmt.Sprintf("%s is unavailable at this server's feature compatibility version: it needs %s, and the server's is %s",
+				describe(operation), operation.Expect.Server, line(fcv))
 		}
 	}
 	return ""
@@ -404,7 +421,29 @@ func precondition(ctx context.Context, server Server, o model.Operation) ([]byte
 			return nil, reason
 		}
 	}
+	if o.Op == model.OpRenameCollection {
+		return uuid, renamePrecondition(ctx, server, o, namespace)
+	}
 	return uuid, ""
+}
+
+// renamePrecondition checks what a rename needs beyond its collection: a
+// collection the provider renames, not a time-series one, and a new name
+// nothing holds. The server refuses a new name that is taken between the
+// check and the command (NamespaceExists, 48), since the command never
+// drops a target; the check names the cause first.
+func renamePrecondition(ctx context.Context, server Server, o model.Operation, namespace connect.Namespace) string {
+	if namespace.Type != "collection" {
+		return "the collection is a time-series collection, which the provider does not rename"
+	}
+	_, taken, err := server.Namespace(ctx, o.To)
+	switch {
+	case err != nil:
+		return "the new name could not be read: " + cause(err)
+	case taken:
+		return "a collection or view holds the new name" + elsewhere
+	}
+	return ""
 }
 
 // elsewhere ends the reason an object an operation expects is missing or
@@ -467,8 +506,10 @@ func definition(options bson.Raw) bson.Raw {
 
 // command builds the one server command of an operation. collectionUUID
 // makes the server refuse it, with CollectionUUIDMismatch, when the
-// collection is not the one the plan read.
-func command(o model.Operation, uuid []byte) bson.D {
+// collection is not the one the plan read. A rename names both
+// collections in database, the session's, and never drops a collection the
+// new name holds: the server refuses the rename instead (NamespaceExists).
+func command(o model.Operation, uuid []byte, database string) bson.D {
 	withUUID := func(d bson.D) bson.D {
 		if uuid != nil {
 			d = append(d, bson.E{Key: "collectionUUID", Value: bson.Binary{Subtype: bson.TypeBinaryUUID, Data: uuid}})
@@ -482,6 +523,8 @@ func command(o model.Operation, uuid []byte) bson.D {
 		return withUUID(bson.D{{Key: "drop", Value: o.Collection}})
 	case model.OpDropView:
 		return bson.D{{Key: "drop", Value: o.Collection}}
+	case model.OpRenameCollection:
+		return withUUID(bson.D{{Key: "renameCollection", Value: database + "." + o.Collection}, {Key: "to", Value: database + "." + o.To}, {Key: "dropTarget", Value: false}})
 	case model.OpModifyCollection:
 		return withUUID(append(bson.D{{Key: "collMod", Value: o.Collection}}, fields(o.Body)...))
 	case model.OpModifyView:

@@ -22,6 +22,7 @@ const (
 	OpCreateCollection Op = "createCollection"
 	OpDropCollection   Op = "dropCollection"
 	OpModifyCollection Op = "modifyCollection"
+	OpRenameCollection Op = "renameCollection"
 	OpCreateIndex      Op = "createIndex"
 	OpDropIndex        Op = "dropIndex"
 	OpModifyIndex      Op = "modifyIndex"
@@ -32,7 +33,7 @@ const (
 
 // opKinds is the object kind each operation acts on.
 var opKinds = map[Op]string{
-	OpCreateCollection: KindCollection, OpDropCollection: KindCollection, OpModifyCollection: KindCollection,
+	OpCreateCollection: KindCollection, OpDropCollection: KindCollection, OpModifyCollection: KindCollection, OpRenameCollection: KindCollection,
 	OpCreateIndex: KindIndex, OpDropIndex: KindIndex, OpModifyIndex: KindIndex,
 	OpCreateView: KindView, OpModifyView: KindView, OpDropView: KindView,
 }
@@ -61,7 +62,11 @@ const ServerLine = "9.0"
 type Operation struct {
 	Op Op
 	// Collection names the collection or the view the operation acts on.
+	// A rename acts on the collection it renames.
 	Collection string
+	// To is the name a rename gives the collection, in the same database.
+	// No other operation has one.
+	To string
 	// Index names the index of an index operation.
 	Index string
 	// Body is what the command takes: a createCollection options document, a
@@ -131,6 +136,9 @@ func (o Operation) Portable() Operation {
 // Payload encodes the operation.
 func (o Operation) Payload() ([]byte, error) {
 	d := bson.D{{Key: "op", Value: string(o.Op)}, {Key: "collection", Value: o.Collection}}
+	if o.To != "" {
+		d = append(d, bson.E{Key: "to", Value: o.To})
+	}
 	if o.Index != "" {
 		d = append(d, bson.E{Key: "index", Value: o.Index})
 	}
@@ -171,7 +179,7 @@ func DecodeOperation(kind string, payload []byte) (Operation, error) {
 	if err != nil {
 		return Operation{}, fmt.Errorf("%w: %w", ErrPayload, err)
 	}
-	if err := onlyKeys(doc, "op", "collection", "index", "body", "was", "gap", "expect"); err != nil {
+	if err := onlyKeys(doc, "op", "collection", "to", "index", "body", "was", "gap", "expect"); err != nil {
 		return Operation{}, err
 	}
 	var o Operation
@@ -181,6 +189,9 @@ func DecodeOperation(kind string, payload []byte) (Operation, error) {
 	}
 	o.Op = Op(op.StringValue())
 	if o.Collection, err = optionalString(doc, "collection"); err != nil {
+		return Operation{}, err
+	}
+	if o.To, err = optionalString(doc, "to"); err != nil {
 		return Operation{}, err
 	}
 	if o.Index, err = optionalString(doc, "index"); err != nil {
@@ -263,6 +274,9 @@ func (o Operation) Validate() error {
 	if StorageCollection(o.Collection) != NoStorage {
 		return fmt.Errorf("%w: collection %q holds the provider's migration state, not a schema", ErrDeclaration, o.Collection)
 	}
+	if err := o.validateTarget(); err != nil {
+		return err
+	}
 	if (o.Op.Kind() == KindIndex) != (o.Index != "") {
 		return fmt.Errorf("%w: an index operation, and only one, names its index", ErrPayload)
 	}
@@ -280,20 +294,39 @@ func (o Operation) Validate() error {
 	return o.validateBody()
 }
 
+// validateTarget refuses a rename without a target name, or to one a
+// collection may not take, and a target on any other operation. The
+// target is a name in the session's database: the command names no other.
+func (o Operation) validateTarget() error {
+	if (o.Op == OpRenameCollection) != (o.To != "") {
+		return fmt.Errorf("%w: a rename, and only one, names the collection's new name", ErrPayload)
+	}
+	if o.To == "" {
+		return nil
+	}
+	if err := ValidateRenameName(o.To); err != nil {
+		return err
+	}
+	if o.To == o.Collection {
+		return fmt.Errorf("%w: a rename names another name than the collection's", ErrPayload)
+	}
+	return nil
+}
+
 // onCollection are the operations that act on an existing collection.
-var onCollection = []Op{OpDropCollection, OpModifyCollection, OpCreateIndex, OpDropIndex, OpModifyIndex}
+var onCollection = []Op{OpDropCollection, OpModifyCollection, OpRenameCollection, OpCreateIndex, OpDropIndex, OpModifyIndex}
 
 func (o Operation) validateExpectation() error {
 	e := o.Expect
 	if e.UUID != nil && !slices.Contains(onCollection, o.Op) {
 		return fmt.Errorf("%w: only an operation on an existing collection expects its UUID", ErrPayload)
 	}
-	changesCollection := o.Op == OpDropCollection || o.Op == OpModifyCollection
+	changesCollection := o.Op == OpDropCollection || o.Op == OpModifyCollection || o.Op == OpRenameCollection
 	if e.Options != nil && !changesCollection {
-		return fmt.Errorf("%w: only a change or drop of a collection expects the collection's options", ErrPayload)
+		return fmt.Errorf("%w: only a change, rename or drop of a collection expects the collection's options", ErrPayload)
 	}
 	if changesCollection && e.UUID == nil && e.Options == nil {
-		return fmt.Errorf("%w: a change or drop of a collection expects the collection's options, its UUID or both", ErrPayload)
+		return fmt.Errorf("%w: a change, rename or drop of a collection expects the collection's options, its UUID or both", ErrPayload)
 	}
 	if (o.Op == OpModifyView || o.Op == OpDropView) != (e.View != nil) {
 		return fmt.Errorf("%w: a change or drop of a view, and only one, expects the view's definition", ErrPayload)
@@ -312,9 +345,9 @@ func (o Operation) validateBody() error {
 		return fmt.Errorf("%w: only a collection modification lowers the validation level", ErrPayload)
 	}
 	switch o.Op {
-	case OpDropCollection, OpDropIndex, OpDropView:
+	case OpDropCollection, OpDropIndex, OpDropView, OpRenameCollection:
 		if o.Body != nil || o.Was != nil {
-			return fmt.Errorf("%w: a drop carries no body", ErrPayload)
+			return fmt.Errorf("%w: a drop or a rename carries no body", ErrPayload)
 		}
 	case OpCreateCollection:
 		return (Collection{Options: o.Body}).ValidateDeclaration()
@@ -413,8 +446,17 @@ func (o Operation) impact() (protocol.ChangeSemantics_Impact, string) {
 		return protocol.ChangeSemantics_BEHAVIORAL, "readers of the view lose it; a view holds no documents"
 	case OpModifyView:
 		return protocol.ChangeSemantics_BEHAVIORAL, "readers of the view see other documents"
+	case OpRenameCollection:
+		return protocol.ChangeSemantics_BEHAVIORAL, "renames the collection in its database; a reader or writer of the old name finds no collection"
 	case OpDropIndex:
-		return protocol.ChangeSemantics_BEHAVIORAL, "queries lose the index, and its uniqueness or expiry stops"
+		switch {
+		case trueField(o.Expect.Index, "unique"):
+			return protocol.ChangeSemantics_DESTRUCTIVE, "drops a unique index: the server stops refusing documents that share its key, " +
+				"and once one is written the index cannot be built again"
+		case hasField(o.Expect.Index, "expireAfterSeconds"):
+			return protocol.ChangeSemantics_DESTRUCTIVE, "drops a TTL index: documents stop expiring, so data the retention removes is kept"
+		}
+		return protocol.ChangeSemantics_BEHAVIORAL, "queries lose the index; no stored document is removed"
 	case OpCreateIndex:
 		switch {
 		case hasField(o.Body, "expireAfterSeconds"):

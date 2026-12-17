@@ -71,8 +71,31 @@ func (r *run) collectionExpectation(collection string) (model.Expectation, *refu
 	if r.requested(subject, model.ActionCreate) {
 		return model.Expectation{}, nil
 	}
+	if renamed, ok := r.renamedTo(collection); ok {
+		// A rename keeps the collection's UUID.
+		return model.Expectation{UUID: observedUUID(renamed)}, nil
+	}
 	return model.Expectation{}, refuse(protocol.PlanningDiagnostic_INVALID_SCHEMA,
 		"the index's collection is neither on the server nor created by this plan, and createIndexes would create it implicitly")
+}
+
+// renamedTo returns the collection a rename of the request gives the name
+// collection, as the server held it before the rename.
+func (r *run) renamedTo(collection string) (model.Collection, bool) {
+	for _, change := range r.request.GetChanges() {
+		subject, err := model.ParseIdentity(change.GetSubject())
+		if err != nil || subject.Kind != model.KindCollection {
+			continue
+		}
+		decoded, err := model.DecodeChange(model.KindCollection, change.GetValue().GetValue().GetPayload())
+		if err != nil || decoded.Action != model.ActionRename || decoded.To != collection {
+			continue
+		}
+		if before, err := model.DecodeCollection(decoded.Before, model.Observed); err == nil {
+			return before, true
+		}
+	}
+	return model.Collection{}, false
 }
 
 // requested reports whether a change of the request takes action on subject.

@@ -141,7 +141,7 @@ var (
 		"9.0": {"0.0 modifyCollection BEHAVIORAL", "0.1 modifyCollection BEHAVIORAL"},
 	}
 	constraintOutcome = map[string]string{
-		"8.0": `NOT_APPLIED 0: modifyCollection of collection "orders" needs MongoDB 9.0 or later, and the server is 8.0`,
+		"8.0": `NOT_APPLIED 0: modifyCollection of collection "orders" is unavailable on this server: it needs MongoDB 9.0 or later, and the server is 8.0`,
 		"9.0": "APPLIED 2",
 	}
 	constraintHeld = map[string][]declaration{"8.0": strictOrders, "9.0": constrained}
@@ -153,7 +153,7 @@ var (
 		"9.0": {"0.0 modifyCollection DESTRUCTIVE", "0.1 modifyCollection BEHAVIORAL", "0.2 modifyCollection BEHAVIORAL", "0.3 modifyCollection BEHAVIORAL"},
 	}
 	revalidateOutcome = map[string]string{
-		"8.0": `NOT_APPLIED 0: modifyCollection of collection "orders" needs MongoDB 9.0 or later, and the server is 8.0`,
+		"8.0": `NOT_APPLIED 0: modifyCollection of collection "orders" is unavailable on this server: it needs MongoDB 9.0 or later, and the server is 8.0`,
 		"9.0": "APPLIED 4",
 	}
 	revalidateHeld = map[string][]declaration{"8.0": strictOrders, "9.0": reconstrained}

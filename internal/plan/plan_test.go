@@ -46,7 +46,7 @@ func TestPlan_HappyPath(t *testing.T) {
 		},
 		{
 			name:    "a dropped collection, after the view that read it, takes its indexes along",
-			desired: []object{collection("kept", `{}`)},
+			desired: []object{collection("kept", `{}`), gone(collection("users", "")), gone(view("adults", ""))},
 			current: []object{
 				collection("kept", `{}`),
 				collection("users", `{}`),
@@ -221,8 +221,22 @@ func TestPlan_HappyPath(t *testing.T) {
 			receipts: []string{"users.email_1: drop the index, then create it again (0.0 dropIndex, 0.1 createIndex)"},
 		},
 		{
+			// The drop lifts the unique guarantee until the build ends, so
+			// the drop is destructive.
+			name: "a unique index whose key changes, dropped and created again",
+			desired: []object{collection("users", `{}`),
+				index("users", "email_1", `{"key": {"email": {"$numberInt": "-1"}}, "name": "email_1", "unique": true}`)},
+			current: []object{collection("users", `{}`), index("users", "email_1", `{"key": {"email": {"$numberInt": "1"}}, "name": "email_1", "unique": true}`)},
+			steps: []string{
+				`0.0 dropIndex users.email_1 DESTRUCTIVE [uuid index]`,
+				`0.1 createIndex users.email_1 BEHAVIORAL {"key":{"email":-1},"name":"email_1","unique":true} [uuid]`,
+			},
+			edges:    []string{"0.0 dropIndex -> 0.1 createIndex"},
+			receipts: []string{"users.email_1: drop the index, then create it again (0.0 dropIndex, 0.1 createIndex)"},
+		},
+		{
 			name:    "a renamed index: the old one goes first, since the server refuses two of one key",
-			desired: []object{collection("users", `{}`), index("users", "by_email", `{"key": {"email": {"$numberInt": "1"}}, "name": "by_email"}`)},
+			desired: []object{collection("users", `{}`), index("users", "by_email", `{"key": {"email": {"$numberInt": "1"}}, "name": "by_email"}`), gone(index("users", "email_1", ""))},
 			current: []object{collection("users", `{}`), index("users", "email_1", emailIndex)},
 			steps: []string{
 				`0.0 createIndex users.by_email ADDITIVE {"key":{"email":1},"name":"by_email"} [uuid]`,
@@ -233,7 +247,7 @@ func TestPlan_HappyPath(t *testing.T) {
 		},
 		{
 			name:    "an index swapped for one of another key: the new one first",
-			desired: []object{collection("users", `{}`), index("users", "name_1", `{"key": {"name": {"$numberInt": "1"}}, "name": "name_1"}`)},
+			desired: []object{{kind: model.KindCollection, name: "users", doc: `{}`, allIndexes: true}, index("users", "name_1", `{"key": {"name": {"$numberInt": "1"}}, "name": "name_1"}`)},
 			current: []object{collection("users", `{}`), index("users", "email_1", emailIndex)},
 			steps: []string{
 				`0.0 dropIndex users.email_1 BEHAVIORAL [uuid index]`,
@@ -262,6 +276,37 @@ func TestPlan_HappyPath(t *testing.T) {
 			current:  []object{collection("users", `{}`)},
 			steps:    []string{`0.0 createIndex users.email_1 BEHAVIORAL {"key":{"email":1},"name":"email_1","unique":true} [uuid]`},
 			receipts: []string{"users.email_1: create (0.0 createIndex)"},
+		},
+		{
+			name: "unique and TTL indexes dropped",
+			desired: []object{collection("users", `{}`), gone(index("users", "email_1", "")), gone(index("users", "seen_1", "")),
+				gone(index("users", "name_1", ""))},
+			current: []object{collection("users", `{}`), index("users", "email_1", `{"key": {"email": {"$numberInt": "1"}}, "name": "email_1", "unique": true}`),
+				index("users", "seen_1", `{"key": {"seen": {"$numberInt": "1"}}, "name": "seen_1", "expireAfterSeconds": {"$numberInt": "60"}}`),
+				index("users", "name_1", `{"key": {"name": {"$numberInt": "1"}}, "name": "name_1"}`)},
+			steps: []string{
+				`0.0 dropIndex users.email_1 DESTRUCTIVE [uuid index]`,
+				`1.0 dropIndex users.name_1 BEHAVIORAL [uuid index]`,
+				`2.0 dropIndex users.seen_1 DESTRUCTIVE [uuid index]`,
+			},
+			receipts: []string{"users.email_1: drop (0.0 dropIndex)", "users.name_1: drop (1.0 dropIndex)", "users.seen_1: drop (2.0 dropIndex)"},
+		},
+		{
+			// The rename keeps the UUID, so every step after it expects the
+			// one the plan read under the old name.
+			name: "a collection renamed, its validator changed and an index added under the new name",
+			desired: []object{
+				{kind: model.KindCollection, name: "people", doc: `{"validator": ` + newValidator + `}`, renamedFrom: "users"},
+				index("people", "email_1", emailIndex), index("people", "name_1", `{"key": {"name": {"$numberInt": "1"}}, "name": "name_1"}`),
+			},
+			current: []object{collection("users", `{"validator": `+userValidator+`}`), index("users", "email_1", emailIndex)},
+			steps: []string{
+				`0.0 renameCollection users->people BEHAVIORAL [uuid options]`,
+				`0.1 modifyCollection people BEHAVIORAL {"validator":{"$jsonSchema":{"required":["email","name"]}}} [uuid options]`,
+				`1.0 createIndex people.name_1 ADDITIVE {"key":{"name":1},"name":"name_1"} [uuid]`,
+			},
+			edges:    []string{"0.0 renameCollection -> 0.1 modifyCollection", "0.1 modifyCollection -> 1.0 createIndex"},
+			receipts: []string{"people: rename in 2 steps (0.0 renameCollection, 0.1 modifyCollection)", "people.name_1: create (1.0 createIndex)"},
 		},
 		{
 			name:     "a view's pipeline changed in place",
@@ -306,12 +351,26 @@ func TestPlan_Effects(t *testing.T) {
 	c := testcheck.New(t)
 	current := []object{collection("users", `{}`), index("users", "_id_", `{"key": {"_id": {"$numberInt": "1"}}, "name": "_id_"}`), index("users", "email_1", emailIndex)}
 
-	result := planned(c, nil, current)
+	result := planned(c, []object{gone(collection("users", ""))}, current)
 
 	c.Assert(effects(result), qt.DeepEquals, []string{"0.0 dropCollection: DROP users, DROP users._id_, DROP users.email_1"})
 	c.Assert(objectReceipts(result), qt.DeepEquals, []string{
 		"users: changed (0.0 dropCollection)", "users._id_: changed (0.0 dropCollection)", "users.email_1: changed (0.0 dropCollection)",
 	})
+}
+
+// A rename moves the collection and its indexes from the old name to the
+// new one, and its effects say so.
+func TestPlan_RenameEffects(t *testing.T) {
+	c := testcheck.New(t)
+	desired := []object{{kind: model.KindCollection, name: "people", doc: `{}`, renamedFrom: "users"}}
+	current := []object{collection("users", `{}`), index("users", "email_1", emailIndex)}
+
+	result := planned(c, desired, current)
+
+	c.Assert(effects(result), qt.DeepEquals, []string{"0.0 renameCollection: DROP users, CREATE people, DROP users.email_1, CREATE people.email_1"})
+	c.Assert(objectReceipts(result), qt.DeepEquals, []string{"people: changed (0.0 renameCollection)", "users: changed (0.0 renameCollection)",
+		"users.email_1: changed (0.0 renameCollection)"})
 }
 
 // A change the planner cannot make safely refuses the batch: the reply
@@ -324,23 +383,31 @@ func TestPlan_FailurePath(t *testing.T) {
 	}{
 		{
 			name:    "dropping a collection a declared view reads",
-			desired: []object{view("adults", `{"viewOn": "users", "pipeline": []}`)},
+			desired: []object{view("adults", `{"viewOn": "users", "pipeline": []}`), gone(collection("users", ""))},
 			current: []object{collection("users", `{}`), view("adults", `{"viewOn": "users", "pipeline": []}`)},
 			want:    []string{`INVALID_SCHEMA 0: collection "users": the declared view "adults" reads it`},
 		},
 		{
 			name: "dropping a collection a declared view reads through $unionWith in $facet",
 			desired: []object{view("adults", `{"viewOn": "people", "pipeline": [{"$facet": {"all": [{"$unionWith": {"coll": "users"}}]}}]}`),
-				collection("people", `{}`)},
+				collection("people", `{}`), gone(collection("users", ""))},
 			current: []object{collection("people", `{}`), collection("users", `{}`)},
 			want:    []string{`INVALID_SCHEMA 0: collection "users": the declared view "adults" reads it`},
 		},
 		{
-			name:    "dropping anything while a declared view holds a stage the provider cannot read",
-			desired: []object{view("found", `{"viewOn": "people", "pipeline": [{"$search": {"text": {"query": "a", "path": "name"}}}]}`), collection("people", `{}`)},
+			name: "dropping anything while a declared view holds a stage the provider cannot read",
+			desired: []object{view("found", `{"viewOn": "people", "pipeline": [{"$search": {"text": {"query": "a", "path": "name"}}}]}`), collection("people", `{}`),
+				gone(collection("old", ""))},
 			current: []object{collection("people", `{}`), collection("old", `{}`), view("found", `{"viewOn": "people", "pipeline": [{"$search": {"text": {"query": "a", "path": "name"}}}]}`)},
 			want: []string{`UNSUPPORTED_FEATURE 0: collection "old": the declared view "found" holds a pipeline stage whose reads the plan cannot know, ` +
 				`so dropping a namespace could break it`},
+		},
+		{
+			name: "renaming a collection a declared view reads",
+			desired: []object{{kind: model.KindCollection, name: "people", doc: `{}`, renamedFrom: "users"},
+				view("adults", `{"viewOn": "users", "pipeline": []}`)},
+			current: []object{collection("users", `{}`), view("adults", `{"viewOn": "users", "pipeline": []}`)},
+			want:    []string{`INVALID_SCHEMA 0: collection "people": the declared view "adults" reads it`},
 		},
 		{
 			name:    "removing a capped collection's max",

@@ -16,15 +16,35 @@ import (
 const database = "app"
 
 // object is one record of a test side: kind, collection (for an index),
-// name, and the options or specification as canonical Extended JSON.
+// name, and the options or specification as canonical Extended JSON. A
+// declared collection may own all its indexes or name the collection it is
+// renamed from.
 type object struct {
 	kind, collection, name, doc string
+	allIndexes                  bool
+	renamedFrom                 string
 }
 
-func collection(name, options string) object { return object{model.KindCollection, "", name, options} }
-func view(name, options string) object       { return object{model.KindView, "", name, options} }
+func collection(name, options string) object {
+	return object{kind: model.KindCollection, name: name, doc: options}
+}
+func view(name, options string) object { return object{kind: model.KindView, name: name, doc: options} }
 func index(collection, name, spec string) object {
-	return object{model.KindIndex, collection, name, spec}
+	return object{kind: model.KindIndex, collection: collection, name: name, doc: spec}
+}
+
+// owning is a declared collection that owns all its indexes.
+func owning(name, options string) object {
+	o := collection(name, options)
+	o.allIndexes = true
+	return o
+}
+
+// renamed is a declared collection renamed from another.
+func renamed(name, from, options string) object {
+	o := collection(name, options)
+	o.renamedFrom = from
+	return o
 }
 
 func (o object) subject() model.Subject {
@@ -40,7 +60,7 @@ func records(c *qt.C, objects []object, observed bool) []*protocol.ComparisonRec
 		var payload []byte
 		switch o.kind {
 		case model.KindCollection:
-			collection := model.Collection{Options: doc}
+			collection := model.Collection{Options: doc, AllIndexes: o.allIndexes, RenamedFrom: o.renamedFrom}
 			collection.Observed = map[bool]*model.CollectionObservation{true: {Type: "collection"}}[observed]
 			payload, err = collection.Payload()
 		case model.KindView:
@@ -85,8 +105,13 @@ func coverage(representation protocol.ValueInput_Representation, state protocol.
 	return result
 }
 
+// sides are the two sides of a comparison. absent are the objects the
+// declaration declares absent, which it states as subject knowledge and
+// not as records; unread are the objects the server holds and the
+// inspection does not describe.
 type sides struct {
 	desired, current           []object
+	absent, unread             []object
 	desiredKnown, currentKnown protocol.ModelKnowledge_State
 	exclusions                 []*protocol.ComparisonExclusion
 }
@@ -98,12 +123,21 @@ func run(c *qt.C, s sides) (*protocol.ComparedModels, error) {
 
 func request(c *qt.C, s sides) *protocol.CompareModelsRequest {
 	c.Helper()
+	desired, current := coverage(protocol.ValueInput_DESIRED, s.desiredKnown), coverage(protocol.ValueInput_OBSERVED, s.currentKnown)
+	for _, o := range s.absent {
+		desired.Subjects = append(desired.Subjects, &protocol.ComparisonSubjectCoverage{
+			Kind: o.kind, Subject: o.subject().Local().Identity(), Knowledge: &protocol.ModelKnowledge{State: protocol.ModelKnowledge_ABSENT},
+		})
+	}
+	for _, o := range s.unread {
+		current.Subjects = append(current.Subjects, &protocol.ComparisonSubjectCoverage{
+			Kind: o.kind, Subject: o.subject().Identity(), Knowledge: &protocol.ModelKnowledge{State: protocol.ModelKnowledge_UNREPRESENTABLE, Reason: "the test does not describe it"},
+		})
+	}
 	return &protocol.CompareModelsRequest{
 		Engine: model.Engine, ComparisonId: "objects", Kinds: model.ObjectKinds, Exclusions: s.exclusions, DatabasePath: database,
-		Desired: &protocol.ComparisonState{Representation: protocol.ValueInput_DESIRED, Records: records(c, s.desired, false),
-			Coverage: coverage(protocol.ValueInput_DESIRED, s.desiredKnown)},
-		Current: &protocol.ComparisonState{Representation: protocol.ValueInput_OBSERVED, Records: records(c, s.current, true),
-			Coverage: coverage(protocol.ValueInput_OBSERVED, s.currentKnown)},
+		Desired: &protocol.ComparisonState{Representation: protocol.ValueInput_DESIRED, Records: records(c, s.desired, false), Coverage: desired},
+		Current: &protocol.ComparisonState{Representation: protocol.ValueInput_OBSERVED, Records: records(c, s.current, true), Coverage: current},
 	}
 }
 
@@ -129,6 +163,14 @@ func absentByEmptyDatabase(request *protocol.CompareModelsRequest) {
 	request.Current.Coverage.Subjects = append(request.Current.Coverage.Subjects, &protocol.ComparisonSubjectCoverage{
 		Kind: model.KindIndex, Subject: subject, Knowledge: &protocol.ModelKnowledge{State: protocol.ModelKnowledge_ABSENT},
 	})
+}
+
+// emptyAbsentDatabase gives every subject the declaration declares absent
+// an empty database part.
+func emptyAbsentDatabase(request *protocol.CompareModelsRequest) {
+	for _, subject := range request.GetDesired().GetCoverage().GetSubjects() {
+		subject.Subject.Database = &protocol.ComparisonPart{}
+	}
 }
 
 // emptyDatabaseRegions scopes every region by an empty database part
@@ -230,10 +272,23 @@ func TestCompare_HappyPath(t *testing.T) {
 			[]string{"create collection users", "create view active", "create index users/email_1"},
 		},
 		{
+			// A declaration owns what it declares: the server's other
+			// objects are left alone, and nothing reports them.
 			"objects the declaration lacks",
 			sides{
 				current:      append([]object{view("active", activeView), collection("logs", `{}`), index("logs", "_id_", idIndex)}, usersCurrent...),
 				desired:      []object{collection("users", validator), index("users", "_id_", `{"key":{"_id":{"$numberInt":"1"}}}`)},
+				desiredKnown: complete, currentKnown: complete,
+			},
+			nil,
+		},
+		{
+			"objects declared absent",
+			sides{
+				current: append([]object{view("active", activeView), collection("logs", `{}`), index("logs", "_id_", idIndex)}, usersCurrent...),
+				desired: []object{collection("users", validator)},
+				absent: []object{collection("logs", ""), view("active", ""), index("users", "email_1", ""), collection("gone", ""), view("missing", ""),
+					index("users", "gone_1", "")},
 				desiredKnown: complete, currentKnown: complete,
 			},
 			[]string{"drop collection logs", "drop view active", "drop index users/email_1"},
@@ -244,9 +299,108 @@ func TestCompare_HappyPath(t *testing.T) {
 			"a dropped collection's indexes, never its _id index",
 			sides{
 				current:      []object{collection("logs", `{}`), index("logs", "_id_", idIndex), index("logs", "at_1", `{"v":{"$numberInt":"2"},"key":{"at":{"$numberInt":"1"}},"name":"at_1"}`)},
+				absent:       []object{collection("logs", "")},
 				desiredKnown: complete, currentKnown: complete,
 			},
 			[]string{"drop collection logs", "drop index logs/at_1"},
+		},
+		{
+			"a collection that owns all its indexes",
+			sides{
+				current: append([]object{collection("logs", `{}`), index("logs", "at_1", `{"v":{"$numberInt":"2"},"key":{"at":{"$numberInt":"1"}},"name":"at_1"}`),
+					index("users", "name_1", `{"v":{"$numberInt":"2"},"key":{"name":{"$numberInt":"1"}},"name":"name_1"}`)}, usersCurrent...),
+				desired:      []object{owning("users", validator), index("users", "email_1", emailDecl), collection("logs", `{}`)},
+				desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"drop index users/name_1"},
+		},
+		{
+			"an object declared absent that the inspection does not describe",
+			sides{
+				absent: []object{collection("secret", ""), index("hidden", "a_1", "")},
+				unread: []object{collection("secret", ""), index("hidden", "a_1", "")}, desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"undecided collection secret", "undecided index hidden/a_1"},
+		},
+		{
+			"an index of a collection declared absent",
+			sides{
+				desired: []object{index("logs", "at_1", `{"key":{"at":{"$numberInt":"1"}}}`)},
+				current: []object{collection("logs", `{}`)}, absent: []object{collection("logs", "")}, desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"drop collection logs", "undecided index logs/at_1"},
+		},
+		{
+			// The source stands in for the declared collection: its indexes
+			// move with it, and what differs is changed after the rename.
+			"a collection renamed from another",
+			sides{
+				desired: []object{renamed("people", "users", `{"validator":{"$jsonSchema":{"required":["email","name"]}}}`), index("people", "email_1", emailDecl),
+					index("people", "name_1", `{"key":{"name":{"$numberInt":"1"}}}`)},
+				current: usersCurrent, desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"rename collection people [validator]", "create index people/name_1"},
+		},
+		{
+			"a rename that changes nothing else",
+			sides{
+				desired: []object{renamed("people", "users", validator), index("people", "_id_", `{"key":{"_id":{"$numberInt":"1"}}}`)},
+				current: usersCurrent, desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"rename collection people"},
+		},
+		{
+			"a renamed collection that owns all its indexes",
+			sides{
+				desired: []object{{kind: model.KindCollection, name: "people", doc: validator, renamedFrom: "users", allIndexes: true}},
+				current: usersCurrent, desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"rename collection people", "drop index people/email_1"},
+		},
+		{
+			"a renamed collection the server holds under its new name",
+			sides{
+				desired: []object{renamed("people", "users", validator)},
+				current: []object{collection("people", validator)}, desiredKnown: complete, currentKnown: complete,
+			},
+			nil,
+		},
+		{
+			"a renamed collection the server holds under neither name",
+			sides{desired: []object{renamed("people", "users", validator)}, desiredKnown: complete, currentKnown: complete},
+			[]string{"create collection people"},
+		},
+		{
+			"a rename whose new name the server holds too",
+			sides{
+				desired: []object{renamed("people", "users", validator), index("people", "email_1", emailDecl)},
+				current: append([]object{collection("people", `{}`)}, usersCurrent...), desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"undecided collection people"},
+		},
+		{
+			"a rename from a collection the inspection does not describe",
+			sides{
+				desired: []object{renamed("people", "users", validator)},
+				unread:  []object{collection("users", "")}, desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"undecided collection people"},
+		},
+		{
+			"a rename from a view",
+			sides{
+				desired: []object{renamed("people", "active", validator)},
+				current: []object{view("active", activeView)}, desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"undecided collection people"},
+		},
+		{
+			"a rename from a collection the declaration declares",
+			sides{
+				desired: []object{renamed("people", "users", validator), collection("users", validator)},
+				current: usersCurrent, desiredKnown: complete, currentKnown: complete,
+			},
+			[]string{"undecided collection people"},
 		},
 		{
 			"a server that was not inspected",
@@ -365,7 +519,7 @@ func TestCompare_HappyPath(t *testing.T) {
 				desired: []object{view("users", activeView)},
 				current: []object{collection("users", `{}`)}, desiredKnown: complete, currentKnown: complete,
 			},
-			[]string{"drop collection users", "undecided view users"},
+			[]string{"undecided view users"},
 		},
 		{
 			"MongoDB's own collections",
@@ -522,7 +676,11 @@ func TestCompare_HappyPath(t *testing.T) {
 func TestCompare_EmptyParts(t *testing.T) {
 	matched := sides{
 		desired: []object{collection("users", validator), index("users", "email_1", emailDecl)},
-		current: append([]object{collection("logs", `{}`)}, usersCurrent...), desiredKnown: complete, currentKnown: complete,
+		current: append([]object{collection("logs", `{}`)}, usersCurrent...), absent: []object{collection("logs", "")}, desiredKnown: complete, currentKnown: complete,
+	}
+	declared := sides{
+		desired: []object{collection("users", validator), index("users", "email_1", emailDecl), index("users", "name_1", `{"key":{"name":{"$numberInt":"1"}}}`)},
+		current: usersCurrent, desiredKnown: complete, currentKnown: complete,
 	}
 	created := sides{
 		desired: []object{collection("users", validator), index("users", "email_1", emailDecl), index("users", "name_1", `{"key":{"name":{"$numberInt":"1"}}}`)},
@@ -536,7 +694,8 @@ func TestCompare_EmptyParts(t *testing.T) {
 	}{
 		{"empty identity parts", matched, emptyIdentityParts, []string{"drop collection logs"}},
 		{"subject coverage with an empty database", created, absentByEmptyDatabase, []string{"create index users/name_1"}},
-		{"regions with an empty database", matched, emptyDatabaseRegions, []string{"drop collection logs"}},
+		{"an absent subject with an empty database", matched, emptyAbsentDatabase, []string{"drop collection logs"}},
+		{"regions with an empty database", declared, emptyDatabaseRegions, []string{"create index users/name_1"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := testcheck.New(t)
@@ -556,7 +715,7 @@ func TestCompare_EmptyParts(t *testing.T) {
 func TestCompare_ChangeValue(t *testing.T) {
 	c := testcheck.New(t)
 
-	result, err := run(c, sides{current: []object{collection("logs", `{}`)}, desiredKnown: complete, currentKnown: complete})
+	result, err := run(c, sides{current: []object{collection("logs", `{}`)}, absent: []object{collection("logs", "")}, desiredKnown: complete, currentKnown: complete})
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(result.GetChanges(), qt.HasLen, 1)
@@ -606,4 +765,47 @@ func TestCompare_FailurePath(t *testing.T) {
 			c.Assert(result, qt.IsNil)
 		})
 	}
+}
+
+// A rename belongs to the collection the declaration names: its new name
+// forward, its old one in reverse.
+func TestReadChange_HappyPath(t *testing.T) {
+	for _, name := range []string{"people", "users"} {
+		t.Run(name, func(t *testing.T) {
+			c := testcheck.New(t)
+			want := renameChange(c)
+			payload, err := want.Payload()
+			c.Assert(err, qt.IsNil)
+
+			got, err := compare.ReadChange(model.Subject{Kind: model.KindCollection, Name: name}, payload)
+
+			c.Assert(err, qt.IsNil)
+			c.Assert(got, qt.DeepEquals, want)
+		})
+	}
+}
+
+// A rename read under a collection it does not move is refused.
+func TestReadChange_FailurePath(t *testing.T) {
+	c := testcheck.New(t)
+	payload, err := renameChange(c).Payload()
+	c.Assert(err, qt.IsNil)
+
+	got, err := compare.ReadChange(model.Subject{Kind: model.KindCollection, Name: "orders"}, payload)
+
+	c.Assert(err, qt.ErrorIs, model.ErrPayload)
+	c.Assert(err, qt.ErrorMatches, `invalid MongoDB payload: a rename of collection "orders" moves another collection`)
+	c.Assert(got, qt.DeepEquals, model.Change{})
+}
+
+// renameChange renames users to people and changes nothing else.
+func renameChange(c *qt.C) model.Change {
+	c.Helper()
+	options, err := codec.ParseCanonical([]byte(`{}`), codec.Authored)
+	c.Assert(err, qt.IsNil)
+	before, err := model.Collection{Options: options, Observed: &model.CollectionObservation{Type: "collection"}}.Payload()
+	c.Assert(err, qt.IsNil)
+	after, err := model.Collection{Options: options}.Payload()
+	c.Assert(err, qt.IsNil)
+	return model.Change{Action: model.ActionRename, Before: before, After: after, From: "users", To: "people"}
 }

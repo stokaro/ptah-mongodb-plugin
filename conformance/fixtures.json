@@ -21,7 +21,7 @@
                 "name": "users"
               },
               "payload": "bwAAAANvcHRpb25zAGEAAAADdmFsaWRhdG9yADMAAAADJGpzb25TY2hlbWEAIQAAAARyZXF1aXJlZAASAAAAAjAABgAAAGVtYWlsAAAAAAJ2YWxpZGF0aW9uTGV2ZWwACQAAAG1vZGVyYXRlAAAA",
-              "definitionSha256": "a268aceaca5b9d2edc37fb37c7982c18a56475484aff8d4d94d78d2c0abcc389"
+              "definitionSha256": "8599097bf4fffa54920042a324c1dcce9c34bfd4d61ec750d3e540e2148052fd"
             }
           }
         ]
@@ -48,7 +48,7 @@
                 "name": "users"
               },
               "payload": "bm90IEJTT04=",
-              "definitionSha256": "a268aceaca5b9d2edc37fb37c7982c18a56475484aff8d4d94d78d2c0abcc389"
+              "definitionSha256": "8599097bf4fffa54920042a324c1dcce9c34bfd4d61ec750d3e540e2148052fd"
             }
           }
         ]
@@ -108,7 +108,7 @@
                     "name": "users"
                   },
                   "payload": "XQAAAAJvcAARAAAAY3JlYXRlQ29sbGVjdGlvbgACY29sbGVjdGlvbgAGAAAAdXNlcnMAA2JvZHkAIwAAAAJ2YWxpZGF0aW9uTGV2ZWwACQAAAG1vZGVyYXRlAAAA",
-                  "definitionSha256": "21dc80817815a4368ae3d55943d6e63879a304c05c40cb02dda6f13b18f61718"
+                  "definitionSha256": "43e00bd6ac376fb17a9daa8058517b6314f3091296f7561423f4feb14b3bf94d"
                 },
                 "normalizedOwner": {
                   "engine": "mongodb",
@@ -177,7 +177,7 @@
                 "canonicalProjection": "eyJvcCI6ImRyb3BJbmRleCIsImNvbGxlY3Rpb24iOiJ1c2VycyIsImluZGV4IjoieF8xIiwiZXhwZWN0Ijp7ImluZGV4Ijp7ImtleSI6eyJfaWQiOnsiJG51bWJlckludCI6IjEifX0sIm5hbWUiOiJfaWRfIn19fQ==",
                 "operationSemantics": {
                   "impact": "BEHAVIORAL",
-                  "reason": "queries lose the index, and its uniqueness or expiry stops",
+                  "reason": "queries lose the index; no stored document is removed",
                   "access": "UNCHANGED",
                   "accessReason": "MongoDB collection, index and view metadata grants no privileges"
                 }
@@ -216,7 +216,7 @@
                     "name": "users"
                   },
                   "payload": "7QAAAAJvcAARAAAAbW9kaWZ5Q29sbGVjdGlvbgACY29sbGVjdGlvbgAGAAAAdXNlcnMAA2JvZHkAIQAAAAJ2YWxpZGF0aW9uTGV2ZWwABwAAAHN0cmljdAAAA2V4cGVjdACKAAAABXV1aWQAEAAAAARjb25mb3JtYW5jZS11dWlkA29wdGlvbnMAYQAAAAN2YWxpZGF0b3IAMwAAAAMkanNvblNjaGVtYQAhAAAABHJlcXVpcmVkABIAAAACMAAGAAAAZW1haWwAAAAAAnZhbGlkYXRpb25MZXZlbAAJAAAAbW9kZXJhdGUAAAAA",
-                  "definitionSha256": "21dc80817815a4368ae3d55943d6e63879a304c05c40cb02dda6f13b18f61718"
+                  "definitionSha256": "43e00bd6ac376fb17a9daa8058517b6314f3091296f7561423f4feb14b3bf94d"
                 },
                 "normalizedOwner": {
                   "engine": "mongodb",
@@ -276,7 +276,7 @@
                 "canonicalProjection": "eyJvcCI6ImRyb3BJbmRleCIsImNvbGxlY3Rpb24iOiJ1c2VycyIsImluZGV4IjoiZW1haWxfMSIsImV4cGVjdCI6eyJ1dWlkIjp7IiRiaW5hcnkiOnsiYmFzZTY0IjoiWTI5dVptOXliV0Z1WTJVdGRYVnBaQT09Iiwic3ViVHlwZSI6IjA0In19LCJpbmRleCI6eyJrZXkiOnsiZW1haWwiOnsiJG51bWJlckludCI6IjEifX0sIm5hbWUiOiJlbWFpbF8xIn19fQ==",
                 "operationSemantics": {
                   "impact": "BEHAVIORAL",
-                  "reason": "queries lose the index, and its uniqueness or expiry stops",
+                  "reason": "queries lose the index; no stored document is removed",
                   "access": "UNCHANGED",
                   "accessReason": "MongoDB collection, index and view metadata grants no privileges"
                 }
@@ -314,7 +314,7 @@
                     "name": "users"
                   },
                   "payload": "gwAAAAJvcAARAAAAbW9kaWZ5Q29sbGVjdGlvbgACY29sbGVjdGlvbgAGAAAAdXNlcnMAA2JvZHkAIQAAAAJ2YWxpZGF0aW9uTGV2ZWwABwAAAHN0cmljdAAAA2V4cGVjdAAgAAAABXV1aWQAEAAAAARjb25mb3JtYW5jZS11dWlkAAA=",
-                  "definitionSha256": "21dc80817815a4368ae3d55943d6e63879a304c05c40cb02dda6f13b18f61718"
+                  "definitionSha256": "43e00bd6ac376fb17a9daa8058517b6314f3091296f7561423f4feb14b3bf94d"
                 },
                 "normalizedOwner": {
                   "engine": "mongodb",
@@ -399,6 +399,18 @@
                     },
                     {
                       "name": "index_option_defaults",
+                      "kind": "STRING"
+                    },
+                    {
+                      "name": "absent",
+                      "kind": "BOOL"
+                    },
+                    {
+                      "name": "indexes",
+                      "kind": "STRING"
+                    },
+                    {
+                      "name": "renamed_from",
                       "kind": "STRING"
                     }
                   ],
@@ -573,12 +585,12 @@
                 "representation": "DESIRED",
                 "schemaVersion": 1,
                 "encoding": "bson",
-                "definitionSha256": "a268aceaca5b9d2edc37fb37c7982c18a56475484aff8d4d94d78d2c0abcc389",
+                "definitionSha256": "8599097bf4fffa54920042a324c1dcce9c34bfd4d61ec750d3e540e2148052fd",
                 "canonicalFormat": "ptah.run/mongodb/collection/projection-v1",
                 "sourceFormats": [
                   "HCL"
                 ],
-                "definitionJson": "eyJlbmNvZGluZyI6Im9uZSBCU09OIGRvY3VtZW50OyBkb2N1bWVudHMgYSBwZXJzb24gcmVhZHMgb3Igd3JpdGVzIGFyZSBjYW5vbmljYWwgRXh0ZW5kZWQgSlNPTiB2MiIsImtpbmQiOiJwdGFoLnJ1bi9tb25nb2RiL2NvbGxlY3Rpb24iLCJwYXlsb2FkIjp7Im9ic2VydmVkIjoib2JzZXJ2ZWQgdmFsdWVzIG9ubHk6IHRoZSBsaXN0Q29sbGVjdGlvbnMgdHlwZSwgdGhlIGNvbGxlY3Rpb24gVVVJRCBhcyBvYnNlcnZlZCBpZGVudGl0eSwgYW5kIHRoZSByZWFkT25seSBmbGFnIiwib3B0aW9ucyI6InRoZSBvcHRpb25zIGRvY3VtZW50IGFzIGNyZWF0ZUNvbGxlY3Rpb24gdGFrZXMgaXQgYW5kIGxpc3RDb2xsZWN0aW9ucyByZXBvcnRzIGl0OiB2YWxpZGF0b3IsIHZhbGlkYXRpb25MZXZlbCwgdmFsaWRhdGlvbkFjdGlvbiwgY29sbGF0aW9uLCBjaGFuZ2VTdHJlYW1QcmVBbmRQb3N0SW1hZ2VzLCBjYXBwZWQsIHNpemUsIG1heCwgY2x1c3RlcmVkSW5kZXgsIHRpbWVzZXJpZXMsIGV4cGlyZUFmdGVyU2Vjb25kcywgc3RvcmFnZUVuZ2luZSBhbmQgaW5kZXhPcHRpb25EZWZhdWx0cyJ9LCJwcm9qZWN0aW9uIjoicHRhaC5ydW4vbW9uZ29kYi9jb2xsZWN0aW9uL3Byb2plY3Rpb24tdjEiLCJyZWZlcmVuY2UiOiJlbmdpbmUgbW9uZ29kYiwgZGF0YWJhc2UsIGFuZCB0aGUgY29sbGVjdGlvbiBuYW1lOyBubyBwYXRoIiwicmVwcmVzZW50YXRpb24iOiJERVNJUkVEIiwic2NoZW1hVmVyc2lvbiI6MX0=",
+                "definitionJson": "eyJlbmNvZGluZyI6Im9uZSBCU09OIGRvY3VtZW50OyBkb2N1bWVudHMgYSBwZXJzb24gcmVhZHMgb3Igd3JpdGVzIGFyZSBjYW5vbmljYWwgRXh0ZW5kZWQgSlNPTiB2MiIsImtpbmQiOiJwdGFoLnJ1bi9tb25nb2RiL2NvbGxlY3Rpb24iLCJwYXlsb2FkIjp7ImluZGV4ZXMiOiJkZXNpcmVkIHZhbHVlcyBvbmx5OiBcImFsbFwiIHdoZW4gdGhlIGRlY2xhcmF0aW9uIG93bnMgZXZlcnkgaW5kZXggb2YgdGhlIGNvbGxlY3Rpb24sIGFic2VudCB3aGVuIGl0IG93bnMgdGhlIGluZGV4ZXMgaXQgZGVjbGFyZXMiLCJvYnNlcnZlZCI6Im9ic2VydmVkIHZhbHVlcyBvbmx5OiB0aGUgbGlzdENvbGxlY3Rpb25zIHR5cGUsIHRoZSBjb2xsZWN0aW9uIFVVSUQgYXMgb2JzZXJ2ZWQgaWRlbnRpdHksIGFuZCB0aGUgcmVhZE9ubHkgZmxhZyIsIm9wdGlvbnMiOiJ0aGUgb3B0aW9ucyBkb2N1bWVudCBhcyBjcmVhdGVDb2xsZWN0aW9uIHRha2VzIGl0IGFuZCBsaXN0Q29sbGVjdGlvbnMgcmVwb3J0cyBpdDogdmFsaWRhdG9yLCB2YWxpZGF0aW9uTGV2ZWwsIHZhbGlkYXRpb25BY3Rpb24sIGNvbGxhdGlvbiwgY2hhbmdlU3RyZWFtUHJlQW5kUG9zdEltYWdlcywgY2FwcGVkLCBzaXplLCBtYXgsIGNsdXN0ZXJlZEluZGV4LCB0aW1lc2VyaWVzLCBleHBpcmVBZnRlclNlY29uZHMsIHN0b3JhZ2VFbmdpbmUgYW5kIGluZGV4T3B0aW9uRGVmYXVsdHMiLCJyZW5hbWVkRnJvbSI6ImRlc2lyZWQgdmFsdWVzIG9ubHk6IHRoZSBjb2xsZWN0aW9uIG9mIHRoZSBzYW1lIGRhdGFiYXNlIHRoZSBkZWNsYXJhdGlvbiByZW5hbWVzIHRvIHRoaXMgb25lIn0sInByb2plY3Rpb24iOiJwdGFoLnJ1bi9tb25nb2RiL2NvbGxlY3Rpb24vcHJvamVjdGlvbi12MSIsInJlZmVyZW5jZSI6ImVuZ2luZSBtb25nb2RiLCBkYXRhYmFzZSwgYW5kIHRoZSBjb2xsZWN0aW9uIG5hbWU7IG5vIHBhdGgiLCJyZXByZXNlbnRhdGlvbiI6IkRFU0lSRUQiLCJzY2hlbWFWZXJzaW9uIjoxfQ==",
                 "displayName": "MongoDB collection"
               },
               {
@@ -674,6 +686,18 @@
                     },
                     {
                       "name": "index_option_defaults",
+                      "kind": "STRING"
+                    },
+                    {
+                      "name": "absent",
+                      "kind": "BOOL"
+                    },
+                    {
+                      "name": "indexes",
+                      "kind": "STRING"
+                    },
+                    {
+                      "name": "renamed_from",
                       "kind": "STRING"
                     }
                   ],
@@ -848,12 +872,12 @@
                 "representation": "DESIRED",
                 "schemaVersion": 1,
                 "encoding": "bson",
-                "definitionSha256": "a268aceaca5b9d2edc37fb37c7982c18a56475484aff8d4d94d78d2c0abcc389",
+                "definitionSha256": "8599097bf4fffa54920042a324c1dcce9c34bfd4d61ec750d3e540e2148052fd",
                 "canonicalFormat": "ptah.run/mongodb/collection/projection-v1",
                 "sourceFormats": [
                   "HCL"
                 ],
-                "definitionJson": "eyJlbmNvZGluZyI6Im9uZSBCU09OIGRvY3VtZW50OyBkb2N1bWVudHMgYSBwZXJzb24gcmVhZHMgb3Igd3JpdGVzIGFyZSBjYW5vbmljYWwgRXh0ZW5kZWQgSlNPTiB2MiIsImtpbmQiOiJwdGFoLnJ1bi9tb25nb2RiL2NvbGxlY3Rpb24iLCJwYXlsb2FkIjp7Im9ic2VydmVkIjoib2JzZXJ2ZWQgdmFsdWVzIG9ubHk6IHRoZSBsaXN0Q29sbGVjdGlvbnMgdHlwZSwgdGhlIGNvbGxlY3Rpb24gVVVJRCBhcyBvYnNlcnZlZCBpZGVudGl0eSwgYW5kIHRoZSByZWFkT25seSBmbGFnIiwib3B0aW9ucyI6InRoZSBvcHRpb25zIGRvY3VtZW50IGFzIGNyZWF0ZUNvbGxlY3Rpb24gdGFrZXMgaXQgYW5kIGxpc3RDb2xsZWN0aW9ucyByZXBvcnRzIGl0OiB2YWxpZGF0b3IsIHZhbGlkYXRpb25MZXZlbCwgdmFsaWRhdGlvbkFjdGlvbiwgY29sbGF0aW9uLCBjaGFuZ2VTdHJlYW1QcmVBbmRQb3N0SW1hZ2VzLCBjYXBwZWQsIHNpemUsIG1heCwgY2x1c3RlcmVkSW5kZXgsIHRpbWVzZXJpZXMsIGV4cGlyZUFmdGVyU2Vjb25kcywgc3RvcmFnZUVuZ2luZSBhbmQgaW5kZXhPcHRpb25EZWZhdWx0cyJ9LCJwcm9qZWN0aW9uIjoicHRhaC5ydW4vbW9uZ29kYi9jb2xsZWN0aW9uL3Byb2plY3Rpb24tdjEiLCJyZWZlcmVuY2UiOiJlbmdpbmUgbW9uZ29kYiwgZGF0YWJhc2UsIGFuZCB0aGUgY29sbGVjdGlvbiBuYW1lOyBubyBwYXRoIiwicmVwcmVzZW50YXRpb24iOiJERVNJUkVEIiwic2NoZW1hVmVyc2lvbiI6MX0=",
+                "definitionJson": "eyJlbmNvZGluZyI6Im9uZSBCU09OIGRvY3VtZW50OyBkb2N1bWVudHMgYSBwZXJzb24gcmVhZHMgb3Igd3JpdGVzIGFyZSBjYW5vbmljYWwgRXh0ZW5kZWQgSlNPTiB2MiIsImtpbmQiOiJwdGFoLnJ1bi9tb25nb2RiL2NvbGxlY3Rpb24iLCJwYXlsb2FkIjp7ImluZGV4ZXMiOiJkZXNpcmVkIHZhbHVlcyBvbmx5OiBcImFsbFwiIHdoZW4gdGhlIGRlY2xhcmF0aW9uIG93bnMgZXZlcnkgaW5kZXggb2YgdGhlIGNvbGxlY3Rpb24sIGFic2VudCB3aGVuIGl0IG93bnMgdGhlIGluZGV4ZXMgaXQgZGVjbGFyZXMiLCJvYnNlcnZlZCI6Im9ic2VydmVkIHZhbHVlcyBvbmx5OiB0aGUgbGlzdENvbGxlY3Rpb25zIHR5cGUsIHRoZSBjb2xsZWN0aW9uIFVVSUQgYXMgb2JzZXJ2ZWQgaWRlbnRpdHksIGFuZCB0aGUgcmVhZE9ubHkgZmxhZyIsIm9wdGlvbnMiOiJ0aGUgb3B0aW9ucyBkb2N1bWVudCBhcyBjcmVhdGVDb2xsZWN0aW9uIHRha2VzIGl0IGFuZCBsaXN0Q29sbGVjdGlvbnMgcmVwb3J0cyBpdDogdmFsaWRhdG9yLCB2YWxpZGF0aW9uTGV2ZWwsIHZhbGlkYXRpb25BY3Rpb24sIGNvbGxhdGlvbiwgY2hhbmdlU3RyZWFtUHJlQW5kUG9zdEltYWdlcywgY2FwcGVkLCBzaXplLCBtYXgsIGNsdXN0ZXJlZEluZGV4LCB0aW1lc2VyaWVzLCBleHBpcmVBZnRlclNlY29uZHMsIHN0b3JhZ2VFbmdpbmUgYW5kIGluZGV4T3B0aW9uRGVmYXVsdHMiLCJyZW5hbWVkRnJvbSI6ImRlc2lyZWQgdmFsdWVzIG9ubHk6IHRoZSBjb2xsZWN0aW9uIG9mIHRoZSBzYW1lIGRhdGFiYXNlIHRoZSBkZWNsYXJhdGlvbiByZW5hbWVzIHRvIHRoaXMgb25lIn0sInByb2plY3Rpb24iOiJwdGFoLnJ1bi9tb25nb2RiL2NvbGxlY3Rpb24vcHJvamVjdGlvbi12MSIsInJlZmVyZW5jZSI6ImVuZ2luZSBtb25nb2RiLCBkYXRhYmFzZSwgYW5kIHRoZSBjb2xsZWN0aW9uIG5hbWU7IG5vIHBhdGgiLCJyZXByZXNlbnRhdGlvbiI6IkRFU0lSRUQiLCJzY2hlbWFWZXJzaW9uIjoxfQ==",
                 "displayName": "MongoDB collection"
               },
               {
@@ -927,7 +951,7 @@
                   "name": "users"
                 },
                 "payload": "jgAAAAJhY3Rpb24ABwAAAGNyZWF0ZQADYWZ0ZXIAbwAAAANvcHRpb25zAGEAAAADdmFsaWRhdG9yADMAAAADJGpzb25TY2hlbWEAIQAAAARyZXF1aXJlZAASAAAAAjAABgAAAGVtYWlsAAAAAAJ2YWxpZGF0aW9uTGV2ZWwACQAAAG1vZGVyYXRlAAAAAA==",
-                "definitionSha256": "db1ef24c6a6e26e47c53df61ee28902d30efca63391a7fefed5ef35effedd6de"
+                "definitionSha256": "85ceab0237b7452e99040da3381c9ac234cc8c00fc14ac103ab305194ba81edf"
               },
               "normalizedOwner": {
                 "engine": "mongodb",
@@ -1062,7 +1086,7 @@
                 "name": "users"
               },
               "payload": "7QAAAAJvcAARAAAAbW9kaWZ5Q29sbGVjdGlvbgACY29sbGVjdGlvbgAGAAAAdXNlcnMAA2JvZHkAIQAAAAJ2YWxpZGF0aW9uTGV2ZWwABwAAAHN0cmljdAAAA2V4cGVjdACKAAAABXV1aWQAEAAAAARjb25mb3JtYW5jZS11dWlkA29wdGlvbnMAYQAAAAN2YWxpZGF0b3IAMwAAAAMkanNvblNjaGVtYQAhAAAABHJlcXVpcmVkABIAAAACMAAGAAAAZW1haWwAAAAAAnZhbGlkYXRpb25MZXZlbAAJAAAAbW9kZXJhdGUAAAAA",
-              "definitionSha256": "21dc80817815a4368ae3d55943d6e63879a304c05c40cb02dda6f13b18f61718"
+              "definitionSha256": "43e00bd6ac376fb17a9daa8058517b6314f3091296f7561423f4feb14b3bf94d"
             }
           },
           {
@@ -1179,6 +1203,22 @@
       "representation": "OBSERVED",
       "schema_version": 1,
       "definition_sha256": "ec14a92f7b852cd5bc199e94d480d0f66e9d3f2b5a3e4a16aa9e402bcee546e3"
+    },
+    {
+      "owner": "github.com/stokaro/ptah-mongodb-plugin",
+      "engine": "mongodb",
+      "kind": "ptah.run/mongodb/collection",
+      "representation": "DESIRED",
+      "schema_version": 1,
+      "definition_sha256": "8599097bf4fffa54920042a324c1dcce9c34bfd4d61ec750d3e540e2148052fd"
+    },
+    {
+      "owner": "github.com/stokaro/ptah-mongodb-plugin",
+      "engine": "mongodb",
+      "kind": "ptah.run/mongodb/collection",
+      "representation": "OBSERVED",
+      "schema_version": 1,
+      "definition_sha256": "4888d5ef94adc2cf63ab998a4b136973ce198510f94d16b0403acd8fa0aefbea"
     }
   ],
   "live": {
@@ -1210,7 +1250,7 @@
                         "name": "conformance_collection"
                       },
                       "payload": "rQAAAAJvcAARAAAAY3JlYXRlQ29sbGVjdGlvbgACY29sbGVjdGlvbgAXAAAAY29uZm9ybWFuY2VfY29sbGVjdGlvbgADYm9keQBiAAAAA3ZhbGlkYXRvcgA0AAAAAyRqc29uU2NoZW1hACIAAAAEcmVxdWlyZWQAEwAAAAIwAAcAAABhY3RpdmUAAAAAAnZhbGlkYXRpb25MZXZlbAAJAAAAbW9kZXJhdGUAAAA=",
-                      "definitionSha256": "21dc80817815a4368ae3d55943d6e63879a304c05c40cb02dda6f13b18f61718"
+                      "definitionSha256": "43e00bd6ac376fb17a9daa8058517b6314f3091296f7561423f4feb14b3bf94d"
                     },
                     "normalizedOwner": {
                       "engine": "mongodb",
@@ -1257,7 +1297,7 @@
                         "name": "conformance_collection"
                       },
                       "payload": "uwAAAAJvcAAPAAAAZHJvcENvbGxlY3Rpb24AAmNvbGxlY3Rpb24AFwAAAGNvbmZvcm1hbmNlX2NvbGxlY3Rpb24AA2V4cGVjdABwAAAAA29wdGlvbnMAYgAAAAN2YWxpZGF0b3IANAAAAAMkanNvblNjaGVtYQAiAAAABHJlcXVpcmVkABMAAAACMAAHAAAAYWN0aXZlAAAAAAJ2YWxpZGF0aW9uTGV2ZWwACQAAAG1vZGVyYXRlAAAAAA==",
-                      "definitionSha256": "21dc80817815a4368ae3d55943d6e63879a304c05c40cb02dda6f13b18f61718"
+                      "definitionSha256": "43e00bd6ac376fb17a9daa8058517b6314f3091296f7561423f4feb14b3bf94d"
                     },
                     "normalizedOwner": {
                       "engine": "mongodb",

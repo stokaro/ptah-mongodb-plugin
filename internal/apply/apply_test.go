@@ -65,6 +65,12 @@ func (s *server) Dispatch(_ context.Context, command bson.D) (bson.Raw, error) {
 	return a.reply, a.err
 }
 
+func (s *server) DispatchAdmin(ctx context.Context, command bson.D) (bson.Raw, error) {
+	return s.Dispatch(ctx, append(bson.D{{Key: "$db", Value: "admin"}}, command...))
+}
+
+func (s *server) DatabaseName() string { return "app" }
+
 func doc(text string) bson.Raw {
 	var raw bson.Raw
 	if err := bson.UnmarshalExtJSON([]byte(text), false, &raw); err != nil {
@@ -90,6 +96,10 @@ func createUsers() model.Operation {
 
 func createEmail(expect model.Expectation) model.Operation {
 	return model.Operation{Op: model.OpCreateIndex, Collection: "users", Index: "email_1", Body: doc(`{"key": {"email": 1}, "name": "email_1"}`), Expect: expect}
+}
+
+func renameUsers(expect model.Expectation) model.Operation {
+	return model.Operation{Op: model.OpRenameCollection, Collection: "users", To: "people", Expect: expect}
 }
 
 func modifyUsers(body string, expect model.Expectation) model.Operation {
@@ -182,6 +192,20 @@ func TestExecute_HappyPath(t *testing.T) {
 			},
 		},
 		{
+			name:       "a collection renamed in the session's database, never over a collection of the new name",
+			server:     server{identity: mongo90, namespaces: held},
+			operations: []model.Operation{renameUsers(model.Expectation{UUID: uuid, Options: usersHeld})},
+			sent: []string{`{"$db":"admin","renameCollection":"app.users","to":"app.people","dropTarget":false,` +
+				`"collectionUUID":{"$binary":{"base64":"MDEyMzQ1Njc4OWFiY2RlZg==","subType":"04"}}}`},
+		},
+		{
+			name:       "a collection renamed by a migration file, bound to the UUID read before the command",
+			server:     server{identity: mongo90, namespaces: map[string]connect.Namespace{"users": {Type: "collection", UUID: other, Options: usersHeld}}},
+			operations: []model.Operation{renameUsers(model.Expectation{Options: usersHeld})},
+			sent: []string{`{"$db":"admin","renameCollection":"app.users","to":"app.people","dropTarget":false,` +
+				`"collectionUUID":{"$binary":{"base64":"ZmVkY2JhOTg3NjU0MzIxMA==","subType":"04"}}}`},
+		},
+		{
 			name: "an index dropped by a migration file, whose collection holds a collation the index inherits",
 			server: server{identity: mongo90,
 				namespaces: map[string]connect.Namespace{"users": {Type: "collection", UUID: other, Options: doc(`{"collation": {"locale": "fr", "strength": 2}}`)}},
@@ -262,14 +286,14 @@ func TestExecute_FailurePath(t *testing.T) {
 				modifyUsers(`{"validationLevel": "constraint"}`, model.Expectation{UUID: uuid, Server: model.ServerLine}),
 			},
 			outcome: protocol.Execution_NOT_APPLIED,
-			reason:  `modifyCollection of collection "users" needs MongoDB 9.0 or later, and the server is 8.0`,
+			reason:  `modifyCollection of collection "users" is unavailable on this server: it needs MongoDB 9.0 or later, and the server is 8.0`,
 		},
 		{
 			name:       "a 9.0 server still on feature compatibility version 8.0",
 			server:     server{identity: mongo90, fcv: "8.0"},
 			operations: []model.Operation{modifyUsers(`{"validationLevel": "constraint"}`, model.Expectation{UUID: uuid, Server: model.ServerLine})},
 			outcome:    protocol.Execution_NOT_APPLIED,
-			reason:     `modifyCollection of collection "users" needs feature compatibility version 9.0, and the server's is 8.0`,
+			reason:     `modifyCollection of collection "users" is unavailable at this server's feature compatibility version: it needs 9.0, and the server's is 8.0`,
 		},
 		{
 			name:   "a collection replaced after the plan read it",
@@ -281,6 +305,30 @@ func TestExecute_FailurePath(t *testing.T) {
 			outcome: protocol.Execution_PARTIAL, applied: 1, sent: 2,
 			reason: `modifyCollection of collection "users": the server refused the command (CollectionUUIDMismatch, 361): ` +
 				`the collection was dropped or replaced since the plan read it (CollectionUUIDMismatch); plan again`,
+		},
+		{
+			name: "a rename to a name a view holds",
+			server: server{identity: mongo90, namespaces: map[string]connect.Namespace{"users": held["users"],
+				"people": {Type: "view", Options: adultsView}}},
+			operations: []model.Operation{renameUsers(model.Expectation{UUID: uuid})},
+			outcome:    protocol.Execution_NOT_APPLIED,
+			reason: `renameCollection of collection "users" to "people": a collection or view holds the new name; ` +
+				`the database is not in the state the plan or the migration was made for`,
+		},
+		{
+			name:       "a rename of a time-series collection",
+			server:     server{identity: mongo90, namespaces: map[string]connect.Namespace{"users": {Type: "timeseries", UUID: uuid}}},
+			operations: []model.Operation{renameUsers(model.Expectation{UUID: uuid})},
+			outcome:    protocol.Execution_NOT_APPLIED,
+			reason:     `renameCollection of collection "users" to "people": the collection is a time-series collection, which the provider does not rename`,
+		},
+		{
+			name:       "a rename whose collection is gone",
+			server:     server{identity: mongo90},
+			operations: []model.Operation{renameUsers(model.Expectation{Options: usersHeld})},
+			outcome:    protocol.Execution_NOT_APPLIED,
+			reason: `renameCollection of collection "users" to "people": the collection is not there; ` +
+				`the database is not in the state the plan or the migration was made for`,
 		},
 		{
 			name:       "a collection that exists already",

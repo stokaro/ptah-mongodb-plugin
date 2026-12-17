@@ -74,6 +74,20 @@ func (c *Conn) Dispatch(ctx context.Context, command bson.D) (bson.Raw, error) {
 	return nil, dispatchError(ctx, err)
 }
 
+// DispatchAdmin sends one command to the admin database on the primary,
+// once, as Dispatch does. renameCollection runs there and names each
+// collection with its database.
+func (c *Conn) DispatchAdmin(ctx context.Context, command bson.D) (bson.Raw, error) {
+	reply, err := c.client.Database("admin").RunCommand(ctx, command, options.RunCmd().SetReadPreference(readpref.Primary())).Raw()
+	if err == nil {
+		return reply, nil
+	}
+	return nil, dispatchError(ctx, err)
+}
+
+// DatabaseName returns the session's database.
+func (c *Conn) DatabaseName() string { return c.Database }
+
 func dispatchError(ctx context.Context, err error) error {
 	var selection topology.ServerSelectionError
 	if errors.As(err, &selection) || errors.Is(err, mongo.ErrClientDisconnected) {

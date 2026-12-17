@@ -26,6 +26,9 @@ func TestDecodeChange_HappyPath(t *testing.T) {
 		{"a drop", model.KindView, model.Change{Action: model.ActionDrop, Before: before}},
 		{"a modify", model.KindCollection, model.Change{Action: model.ActionModify, Before: before, After: after, Fields: []string{"validationLevel"}}},
 		{"a replace of an index", model.KindIndex, model.Change{Action: model.ActionReplace, Before: before, After: after, Fields: []string{"key"}}},
+		{"a rename", model.KindCollection, model.Change{Action: model.ActionRename, Before: before, After: before, From: "users", To: "people"}},
+		{"a rename that changes the collection too", model.KindCollection, model.Change{Action: model.ActionRename, Before: before, After: after,
+			Fields: []string{"validationLevel"}, From: "users", To: "people"}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := testcheck.New(t)
@@ -54,7 +57,16 @@ func TestDecodeChange_FailurePath(t *testing.T) {
 		payload []byte
 	}{
 		{"no action", model.KindCollection, encode(bson.D{{Key: "after", Value: doc}})},
-		{"an unknown action", model.KindCollection, encode(bson.D{{Key: "action", Value: "rename"}, {Key: "after", Value: doc}})},
+		{"an unknown action", model.KindCollection, encode(bson.D{{Key: "action", Value: "move"}, {Key: "after", Value: doc}})},
+		{"a rename of a view", model.KindView, encode(bson.D{{Key: "action", Value: "rename"}, {Key: "before", Value: doc}, {Key: "after", Value: doc},
+			{Key: "from", Value: "a"}, {Key: "to", Value: "b"}})},
+		{"a rename without its old name", model.KindCollection, encode(bson.D{{Key: "action", Value: "rename"}, {Key: "before", Value: doc}, {Key: "after", Value: doc},
+			{Key: "to", Value: "b"}})},
+		{"a rename to its own name", model.KindCollection, encode(bson.D{{Key: "action", Value: "rename"}, {Key: "before", Value: doc}, {Key: "after", Value: doc},
+			{Key: "from", Value: "a"}, {Key: "to", Value: "a"}})},
+		{"a rename without its value before", model.KindCollection, encode(bson.D{{Key: "action", Value: "rename"}, {Key: "after", Value: doc},
+			{Key: "from", Value: "a"}, {Key: "to", Value: "b"}})},
+		{"names on a drop", model.KindCollection, encode(bson.D{{Key: "action", Value: "drop"}, {Key: "before", Value: doc}, {Key: "from", Value: "a"}})},
 		{"a replace of a collection", model.KindCollection, encode(bson.D{{Key: "action", Value: "replace"}, {Key: "before", Value: doc}, {Key: "after", Value: doc}, {Key: "fields", Value: bson.A{"x"}}})},
 		{"a create with a value before", model.KindView, encode(bson.D{{Key: "action", Value: "create"}, {Key: "before", Value: doc}, {Key: "after", Value: doc}})},
 		{"a drop with a value after", model.KindView, encode(bson.D{{Key: "action", Value: "drop"}, {Key: "before", Value: doc}, {Key: "after", Value: doc}})},
@@ -71,6 +83,32 @@ func TestDecodeChange_FailurePath(t *testing.T) {
 			change, err := model.DecodeChange(test.kind, test.payload)
 
 			c.Assert(err, qt.ErrorIs, model.ErrPayload)
+			c.Assert(change, qt.DeepEquals, model.Change{})
+		})
+	}
+}
+
+// A rename moves a collection between two names a schema may hold, and the
+// change says which name is not one.
+func TestDecodeChange_RenameNames(t *testing.T) {
+	c := testcheck.New(t)
+	doc := ejson(c, `{"options":{}}`)
+	for _, test := range []struct {
+		name, from, to, want string
+	}{
+		{"to a namespace MongoDB manages", "a", "system.views", `.*"system.views" is a namespace MongoDB manages; no rename moves it`},
+		{"from the provider's storage", "ptah.history", "b", `.*"ptah.history" holds the provider's migration state; no rename moves it`},
+		{"to a name that is no collection name", "a", "b$c", `.*collection name "b\$c" contains a character MongoDB refuses`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := testcheck.New(t)
+			payload, err := codec.EncodePayload(bson.D{{Key: "action", Value: "rename"}, {Key: "before", Value: doc}, {Key: "after", Value: doc},
+				{Key: "from", Value: test.from}, {Key: "to", Value: test.to}})
+			c.Assert(err, qt.IsNil)
+
+			change, err := model.DecodeChange(model.KindCollection, payload)
+
+			c.Assert(err, qt.ErrorMatches, test.want)
 			c.Assert(change, qt.DeepEquals, model.Change{})
 		})
 	}
@@ -119,8 +157,15 @@ func TestChangeSemantics(t *testing.T) {
 		{"hiding an index", model.KindIndex, model.ActionModify, plain, hidden, protocol.ChangeSemantics_BEHAVIORAL, false, false},
 		{"dropping a view", model.KindView, model.ActionDrop, `{"options":{"viewOn":"a","pipeline":[]}}`, "", protocol.ChangeSemantics_BEHAVIORAL, false, false},
 		{"dropping an index", model.KindIndex, model.ActionDrop, plain, "", protocol.ChangeSemantics_BEHAVIORAL, false, false},
+		{"dropping a unique index", model.KindIndex, model.ActionDrop, unique, "", protocol.ChangeSemantics_DESTRUCTIVE, false, false},
+		{"dropping a TTL index", model.KindIndex, model.ActionDrop, ttl, "", protocol.ChangeSemantics_DESTRUCTIVE, false, false},
+		{"renaming a collection", model.KindCollection, model.ActionRename, strict, strict, protocol.ChangeSemantics_BEHAVIORAL, false, false},
+		{"renaming a capped collection and shrinking it", model.KindCollection, model.ActionRename, capped, smaller, protocol.ChangeSemantics_DESTRUCTIVE, false, true},
 		{"replacing an index", model.KindIndex, model.ActionReplace, plain, unique, protocol.ChangeSemantics_BEHAVIORAL, true, false},
 		{"replacing an index with a TTL one", model.KindIndex, model.ActionReplace, unique, ttl, protocol.ChangeSemantics_DESTRUCTIVE, true, true},
+		{"replacing a unique index", model.KindIndex, model.ActionReplace, unique, plain, protocol.ChangeSemantics_DESTRUCTIVE, true, false},
+		{"replacing a TTL index with one without a TTL", model.KindIndex, model.ActionReplace, ttl, plain, protocol.ChangeSemantics_DESTRUCTIVE, true, false},
+		{"replacing a TTL index with one of a longer TTL", model.KindIndex, model.ActionReplace, ttl, longer, protocol.ChangeSemantics_DESTRUCTIVE, true, false},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := testcheck.New(t)

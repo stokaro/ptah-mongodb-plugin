@@ -209,6 +209,19 @@ func (r *run) effects(subject model.Subject, operation model.Operation) []effect
 			effects = append(effects, effect{index, protocol.PlanningEffect_DROP})
 		}
 		return effects
+	case model.OpRenameCollection:
+		// The collection and its indexes leave the old name and appear
+		// under the new one.
+		effects := []effect{
+			{model.Subject{Kind: model.KindCollection, Name: operation.Collection}, protocol.PlanningEffect_DROP},
+			{model.Subject{Kind: model.KindCollection, Name: operation.To}, protocol.PlanningEffect_CREATE},
+		}
+		for _, index := range r.currentIndexes(operation.Collection) {
+			moved := index
+			moved.Collection = operation.To
+			effects = append(effects, effect{index, protocol.PlanningEffect_DROP}, effect{moved, protocol.PlanningEffect_CREATE})
+		}
+		return effects
 	default:
 		return []effect{{subject, protocol.PlanningEffect_ALTER}}
 	}

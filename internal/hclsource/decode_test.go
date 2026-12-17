@@ -1,6 +1,7 @@
 package hclsource_test
 
 import (
+	"fmt"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
@@ -80,6 +81,21 @@ func TestDecode_HappyPath(t *testing.T) {
 			`{"spec": {"key": {"region": "2dsphere", "body": "text"}, "name": "mixed", "default_language": "french"}}`,
 		},
 		{
+			"a collection that owns all its indexes",
+			block(hclsource.CollectionBlock, "users", 1, []entry{{"indexes", text("all")}}),
+			`{"options": {}, "indexes": "all"}`,
+		},
+		{
+			"a collection that owns its declared indexes, as by default",
+			block(hclsource.CollectionBlock, "users", 1, []entry{{"indexes", text("declared")}}),
+			`{"options": {}}`,
+		},
+		{
+			"a collection renamed from another",
+			block(hclsource.CollectionBlock, "people", 1, []entry{{"renamed_from", text("users")}, {"validator", text(strictValidator)}}),
+			`{"options": {"validator": {"$jsonSchema": {"bsonType": "object", "required": ["email"]}}}, "renamedFrom": "users"}`,
+		},
+		{
 			"a view, its stages in order",
 			block(hclsource.ViewBlock, "active_users", 1, []entry{{"view_on", text("users")}, {"pipeline", text(`[{"$match": {"active": true}}, {"$project": {"email": {"$numberInt": "1"}}}]`)}}),
 			`{"options": {"viewOn": "users", "pipeline": [{"$match": {"active": true}}, {"$project": {"email": {"$numberInt": "1"}}}]}}`,
@@ -112,6 +128,36 @@ func TestDecode_Trace(t *testing.T) {
 	c.Assert(span.GetStart().GetLine(), qt.Equals, uint32(4))
 	c.Assert(document.GetCoverage().GetSubjects(), qt.HasLen, 1)
 	c.Assert(document.GetCoverage().GetSubjects()[0].GetKnowledge().GetState(), qt.Equals, protocol.ModelKnowledge_COMPLETE)
+}
+
+// A block that sets absent = true declares that its object must not exist:
+// the fragment carries no value, and the document's coverage states the
+// subject absent, beside what the other blocks declare.
+func TestDecode_Absent(t *testing.T) {
+	c := testcheck.New(t)
+
+	result := decode(c,
+		block(hclsource.CollectionBlock, "logs", 1, []entry{{"absent", boolean(true)}}),
+		block(hclsource.ViewBlock, "active", 3, []entry{{"absent", boolean(true)}}),
+		block(hclsource.IndexBlock, "email_1", 5, []entry{{"collection", text("users")}, {"absent", boolean(true)}}),
+		block(hclsource.CollectionBlock, "users", 8, []entry{{"absent", boolean(false)}}),
+	)
+
+	document := result.GetDocuments()[0]
+	var fragments []string
+	for _, fragment := range document.GetFragments() {
+		fragments = append(fragments, fmt.Sprintf("%s %d", fragment.GetId(), len(fragment.GetValues())))
+	}
+	c.Assert(fragments, qt.DeepEquals, []string{"f0 0", "f1 0", "f2 0", "f3 1"})
+	var subjects []string
+	for _, subject := range document.GetCoverage().GetSubjects() {
+		reference, err := model.ParseReference(subject.GetSubject())
+		c.Assert(err, qt.IsNil)
+		subjects = append(subjects, reference.String()+" "+subject.GetKnowledge().GetState().String())
+	}
+	c.Assert(subjects, qt.DeepEquals, []string{
+		`collection "logs" ABSENT`, `view "active" ABSENT`, `index "email_1" on collection "users" ABSENT`, `collection "users" COMPLETE`,
+	})
 }
 
 // A refusal names the file, line and column of the attribute or block it
@@ -225,6 +271,103 @@ func TestDecode_FailurePath(t *testing.T) {
 			"a second collation",
 			[]*protocol.SourceBlock{block(hclsource.CollectionBlock, "users", 1, nil, child("collation", 2, entry{"locale", text("fr")}), child("collation", 5, entry{"locale", text("de")}))},
 			`invalid MongoDB declaration: schema.hcl:5:1: mongodb_collection "users": declares a second collation block`,
+		},
+		{
+			"an absent collection with a validator",
+			[]*protocol.SourceBlock{block(hclsource.CollectionBlock, "logs", 1, []entry{{"absent", boolean(true)}, {"validator", text(strictValidator)}})},
+			`invalid MongoDB declaration: schema.hcl:3:3: mongodb_collection "logs": validator: an absent collection takes no other attribute`,
+		},
+		{
+			"an absent view with its source",
+			[]*protocol.SourceBlock{block(hclsource.ViewBlock, "v", 1, []entry{{"view_on", text("users")}, {"absent", boolean(true)}})},
+			`invalid MongoDB declaration: schema.hcl:2:3: mongodb_view "v": view_on: an absent view takes no other attribute`,
+		},
+		{
+			"an absent index with a key",
+			[]*protocol.SourceBlock{block(hclsource.IndexBlock, "i", 1, []entry{{"collection", text("users")}, {"absent", boolean(true)}}, key(4, "a", "ascending"))},
+			`invalid MongoDB declaration: schema.hcl:4:1: mongodb_index "i": an absent index takes no key block`,
+		},
+		{
+			"an absent index with an option",
+			[]*protocol.SourceBlock{block(hclsource.IndexBlock, "i", 1, []entry{{"collection", text("users")}, {"unique", boolean(true)}, {"absent", boolean(true)}})},
+			`invalid MongoDB declaration: schema.hcl:3:3: mongodb_index "i": unique: an absent index takes no other attribute but its collection`,
+		},
+		{
+			"an absent index with no collection",
+			[]*protocol.SourceBlock{block(hclsource.IndexBlock, "i", 1, []entry{{"absent", boolean(true)}})},
+			`invalid MongoDB declaration: schema.hcl:1:1: mongodb_index "i": an index names its collection`,
+		},
+		{
+			"the _id index declared absent",
+			[]*protocol.SourceBlock{block(hclsource.IndexBlock, "_id_", 1, []entry{{"collection", text("users")}, {"absent", boolean(true)}})},
+			`invalid MongoDB declaration: schema.hcl:1:1: mongodb_index "_id_": the _id_ index comes and goes with its collection; it is never dropped on its own`,
+		},
+		{
+			"an absent collection MongoDB manages",
+			[]*protocol.SourceBlock{block(hclsource.CollectionBlock, "system.views", 1, []entry{{"absent", boolean(true)}})},
+			`invalid MongoDB declaration: schema.hcl:1:1: mongodb_collection "system.views": "system.views" is a namespace MongoDB manages; a schema declares none`,
+		},
+		{
+			"absent that is not a boolean",
+			[]*protocol.SourceBlock{block(hclsource.CollectionBlock, "logs", 1, []entry{{"absent", text("yes")}})},
+			`invalid MongoDB declaration: schema.hcl:2:3: mongodb_collection "logs": absent: .*`,
+		},
+		{
+			"an index of a collection declared absent",
+			[]*protocol.SourceBlock{block(hclsource.CollectionBlock, "logs", 1, []entry{{"absent", boolean(true)}}),
+				block(hclsource.IndexBlock, "at_1", 4, []entry{{"collection", text("logs")}}, key(6, "at", "ascending"))},
+			`invalid MongoDB declaration: schema.hcl:5:3: mongodb_index "at_1": collection: collection "logs" is declared absent, so no index of it can exist`,
+		},
+		{
+			"indexes that are neither declared nor all",
+			[]*protocol.SourceBlock{block(hclsource.CollectionBlock, "users", 1, []entry{{"indexes", text("some")}})},
+			`invalid MongoDB declaration: schema.hcl:2:3: mongodb_collection "users": indexes: is "declared" or "all"`,
+		},
+		{
+			"indexes on a time-series collection",
+			[]*protocol.SourceBlock{block(hclsource.CollectionBlock, "weather", 1, []entry{{"indexes", text("all")}}, child("timeseries", 3, entry{"time_field", text("at")}))},
+			`invalid MongoDB declaration: schema.hcl:2:3: mongodb_collection "weather": indexes: indexes of a time-series collection are not managed`,
+		},
+		{
+			"a time-series collection renamed",
+			[]*protocol.SourceBlock{block(hclsource.CollectionBlock, "weather", 1, []entry{{"renamed_from", text("old")}}, child("timeseries", 3, entry{"time_field", text("at")}))},
+			`invalid MongoDB declaration: schema.hcl:2:3: mongodb_collection "weather": renamed_from: the provider does not rename a time-series collection`,
+		},
+		{
+			"a rename from another database",
+			[]*protocol.SourceBlock{block(hclsource.CollectionBlock, "people", 1, []entry{{"renamed_from", text("crm.users")}})},
+			`invalid MongoDB declaration: schema.hcl:2:3: mongodb_collection "people": renamed_from: renamed_from "crm.users" holds a dot; ` +
+				`a rename stays in the session's database, so name the collection alone`,
+		},
+		{
+			"a rename from a namespace MongoDB manages",
+			[]*protocol.SourceBlock{block(hclsource.CollectionBlock, "people", 1, []entry{{"renamed_from", text("system.js")}})},
+			`invalid MongoDB declaration: schema.hcl:2:3: mongodb_collection "people": renamed_from: "system.js" is a namespace MongoDB manages; no rename moves it`,
+		},
+		{
+			"a collection renamed from itself",
+			[]*protocol.SourceBlock{block(hclsource.CollectionBlock, "people", 1, []entry{{"renamed_from", text("people")}})},
+			`invalid MongoDB declaration: schema.hcl:2:3: mongodb_collection "people": renamed_from: names the collection itself`,
+		},
+		{
+			"a rename from a collection the document declares",
+			[]*protocol.SourceBlock{block(hclsource.CollectionBlock, "people", 1, []entry{{"renamed_from", text("users")}}), block(hclsource.ViewBlock, "users", 5,
+				[]entry{{"view_on", text("people")}, {"pipeline", text(`[]`)}})},
+			`invalid MongoDB declaration: schema.hcl:2:3: mongodb_collection "people": renamed_from: "users" is declared in this document; ` +
+				`a collection renamed from it cannot be declared beside it`,
+		},
+		{
+			"a rename from a collection the document declares absent",
+			[]*protocol.SourceBlock{block(hclsource.CollectionBlock, "users", 1, []entry{{"absent", boolean(true)}}),
+				block(hclsource.CollectionBlock, "people", 5, []entry{{"renamed_from", text("users")}})},
+			`invalid MongoDB declaration: schema.hcl:6:3: mongodb_collection "people": renamed_from: "users" is declared in this document; ` +
+				`a collection renamed from it cannot be declared beside it`,
+		},
+		{
+			"two collections renamed from one",
+			[]*protocol.SourceBlock{block(hclsource.CollectionBlock, "people", 1, []entry{{"renamed_from", text("users")}}),
+				block(hclsource.CollectionBlock, "members", 5, []entry{{"renamed_from", text("users")}})},
+			`invalid MongoDB declaration: schema.hcl:6:3: mongodb_collection "members": renamed_from: "users" is renamed to "people" at schema.hcl:1:1 too`,
 		},
 		{
 			"a collation without a locale",

@@ -106,6 +106,25 @@ func TestEncode_RoundTrip(t *testing.T) {
 	c.Assert(projections(c, readBack(c, encoded)), qt.DeepEquals, projections(c, schema))
 }
 
+// What a collection declaration owns besides its options, all its indexes
+// and the collection it is renamed from, is written back and reads back
+// whole; the canonical projection, which compares options alone, cannot
+// show it.
+func TestEncode_Ownership(t *testing.T) {
+	c := testcheck.New(t)
+	schema := decoded(decode(c, block(hclsource.CollectionBlock, "people", 1, []entry{{"indexes", text("all")}, {"renamed_from", text("users")}})))
+
+	encoded := encode(c, schema)
+
+	var attributes []string
+	for _, e := range encoded.GetFragments()[0].GetFragment().GetBlock().GetAttributes().GetEntries() {
+		attributes = append(attributes, e.GetKey()+" = "+e.GetValue().GetText())
+	}
+	c.Assert(attributes, qt.DeepEquals, []string{"indexes = all", "renamed_from = users"})
+	back := readBack(c, encoded)
+	c.Assert(canonical(c, back[0].GetValue().GetPayload()), qt.Equals, canonical(c, schema[0].GetValue().GetPayload()))
+}
+
 // Documents are written as indented canonical Extended JSON, which the
 // host's writer can spell as a heredoc, and a pipeline keeps its order.
 func TestEncode_Documents(t *testing.T) {

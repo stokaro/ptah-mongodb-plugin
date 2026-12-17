@@ -138,6 +138,13 @@ type comparison struct {
 	exclusions []*protocol.ComparisonExclusion
 	// database is the request's database path, which local objects bind to.
 	database string
+	// renamed names, by declared name, each collection the comparison
+	// renames from the name the server holds it under.
+	renamed renames
+	// blocked are the declared collections renamed from another that the
+	// comparison is undecided about: nothing is planned for them or their
+	// indexes.
+	blocked []model.Subject
 }
 
 // excluded reports whether an exclusion names subject: its kind and its
@@ -149,12 +156,13 @@ func (r *comparison) excluded(subject model.Subject) bool {
 }
 
 func (r *comparison) compare() {
+	r.resolveRenames()
 	for _, kind := range model.ObjectKinds {
 		if !slices.Contains(r.kinds, kind) {
 			continue
 		}
 		for _, subject := range r.subjects(kind) {
-			if r.excluded(subject) {
+			if r.excluded(subject) || r.isBlocked(subject) {
 				continue
 			}
 			desired, inDesired := r.desired.objects[subject]
@@ -169,6 +177,7 @@ func (r *comparison) compare() {
 			}
 		}
 	}
+	r.checkAbsent()
 }
 
 // subjects returns the subjects of kind on either side, ordered by
@@ -226,6 +235,11 @@ func ReadChange(subject model.Subject, payload []byte) (model.Change, error) {
 	change, err := model.DecodeChange(subject.Kind, payload)
 	if err != nil {
 		return model.Change{}, err
+	}
+	// A rename's subject is the collection the declaration names: its new
+	// name forward, its old one in reverse.
+	if change.Action == model.ActionRename && subject.Name != change.From && subject.Name != change.To {
+		return model.Change{}, fmt.Errorf("%w: a rename of %s moves another collection", model.ErrPayload, subject.Local())
 	}
 	if change.Before != nil {
 		if _, err := model.DecodeObject(subject, change.Before, model.Observed); err != nil {

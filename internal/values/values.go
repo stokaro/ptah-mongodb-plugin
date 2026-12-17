@@ -82,7 +82,7 @@ func Normalize(input *protocol.ValueInput) (*protocol.NormalizedValue, error) {
 }
 
 // Operation reads an operation envelope: an operation of its owner's kind,
-// on its owner.
+// on its owner, or a rename to it.
 func Operation(envelope *protocol.Envelope) (model.Operation, error) {
 	subject, err := model.ParseReference(envelope.GetOwner())
 	if err != nil {
@@ -95,7 +95,10 @@ func Operation(envelope *protocol.Envelope) (model.Operation, error) {
 	if err != nil {
 		return model.Operation{}, err
 	}
-	if op.Collection != subject.Namespace() || (subject.Kind == model.KindIndex && op.Index != subject.Name) {
+	// A rename's owner is the collection the change declares, which is the
+	// rename's new name or, undoing one, its old one.
+	onOwner := op.Collection == subject.Namespace() || op.Op == model.OpRenameCollection && op.To == subject.Namespace()
+	if !onOwner || (subject.Kind == model.KindIndex && op.Index != subject.Name) {
 		return model.Operation{}, fmt.Errorf("%w: the operation acts on another object than its owner", model.ErrPayload)
 	}
 	return op, nil

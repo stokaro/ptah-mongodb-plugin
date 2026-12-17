@@ -25,6 +25,8 @@ func (r *run) collectionOperations(c *change) ([]model.Operation, *refusal, erro
 			return nil, refused, nil
 		}
 		return []model.Operation{{Op: model.OpDropCollection, Collection: name, Expect: model.Expectation{UUID: observedUUID(before), Options: before.Options}}}, nil, nil
+	case model.ActionRename:
+		return r.rename(c)
 	default:
 		before, err := model.DecodeCollection(c.value.Before, model.Observed)
 		if err != nil {
@@ -36,6 +38,36 @@ func (r *run) collectionOperations(c *change) ([]model.Operation, *refusal, erro
 		}
 		return modifications(name, before, after)
 	}
+}
+
+// rename plans renameCollection and then the collMod steps of what else
+// differs, on the new name. The rename expects the collection's UUID and
+// its options under the old name; the server refuses a new name it holds
+// (NamespaceExists, 48), since the command never drops a target. The steps
+// after it expect the same UUID: a rename within a database keeps it.
+func (r *run) rename(c *change) ([]model.Operation, *refusal, error) {
+	from, to := c.value.From, c.value.To
+	before, err := model.DecodeCollection(c.value.Before, model.Observed)
+	if err != nil {
+		return nil, nil, err
+	}
+	after, err := model.DecodeCollection(c.value.After, model.Desired)
+	if err != nil {
+		return nil, nil, err
+	}
+	if before.Shape() == model.ShapeTimeSeries {
+		return nil, refuse(protocol.PlanningDiagnostic_UNSUPPORTED_FEATURE, "the provider does not rename a time-series collection"), nil
+	}
+	if refused := r.readByViews(model.Subject{Kind: model.KindCollection, Name: from}); refused != nil {
+		return nil, refused, nil
+	}
+	operations := []model.Operation{{Op: model.OpRenameCollection, Collection: from, To: to,
+		Expect: model.Expectation{UUID: observedUUID(before), Options: before.Options}}}
+	modified, refused, err := modifications(to, before, after)
+	if refused != nil || err != nil {
+		return nil, refused, err
+	}
+	return append(operations, modified...), nil, nil
 }
 
 // observedUUID returns the UUID the server reported for a collection, or

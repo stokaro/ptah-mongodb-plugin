@@ -26,6 +26,9 @@ func TestDecodeOperation_HappyPath(t *testing.T) {
 		{name: "an index dropped by its specification alone", kind: model.KindIndex, row: operationRow{
 			op: model.OpDropIndex, collection: "users", index: "a_1", spec: `{"key":{"a":{"$numberInt":"1"}},"name":"a_1","unique":true}`,
 		}},
+		{name: "a rename with the UUID and options it expects", kind: model.KindCollection, row: operationRow{
+			op: model.OpRenameCollection, collection: "users", to: "people", uuid: true, options: `{}`,
+		}},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := testcheck.New(t)
@@ -62,6 +65,7 @@ type operationRow struct {
 	name                         string
 	op                           model.Op
 	collection, index, body, was string
+	to                           string
 	uuid, gap                    bool
 	options, view, spec          string
 	want                         string
@@ -75,7 +79,7 @@ func (r operationRow) build(c *qt.C) model.Operation {
 		}
 		return ejson(c, text)
 	}
-	o := model.Operation{Op: r.op, Collection: r.collection, Index: r.index, Body: document(r.body), Was: document(r.was), Gap: r.gap,
+	o := model.Operation{Op: r.op, Collection: r.collection, To: r.to, Index: r.index, Body: document(r.body), Was: document(r.was), Gap: r.gap,
 		Expect: model.Expectation{Options: document(r.options), View: document(r.view), Index: document(r.spec)}}
 	if r.uuid {
 		o.Expect.UUID = collectionUUID
@@ -100,14 +104,14 @@ func TestOperationValidate_FailurePath(t *testing.T) {
 		{name: "the _id index hidden", op: model.OpModifyIndex, collection: "users", index: "_id_", body: `{"hidden":true}`, uuid: true, spec: idKey,
 			want: `.*the _id_ index belongs to its collection; it is never dropped or changed`},
 		{name: "a change of a collection that expects neither its options nor its UUID", op: model.OpModifyCollection, collection: "users",
-			body: `{"validationLevel":"off"}`, want: `.*a change or drop of a collection expects the collection's options, its UUID or both`},
+			body: `{"validationLevel":"off"}`, want: `.*a change, rename or drop of a collection expects the collection's options, its UUID or both`},
 		{name: "a drop of a collection that expects neither its options nor its UUID", op: model.OpDropCollection, collection: "users",
-			want: `.*a change or drop of a collection expects the collection's options, its UUID or both`},
+			want: `.*a change, rename or drop of a collection expects the collection's options, its UUID or both`},
 		{name: "a UUID on a collection the operation creates", op: model.OpCreateCollection, collection: "users", body: `{}`, uuid: true,
 			want: `.*only an operation on an existing collection expects its UUID`},
 		{name: "a collection's options expected by an index operation", op: model.OpCreateIndex, collection: "users", index: "a_1",
 			body: `{"key":{"a":{"$numberInt":"1"}},"name":"a_1"}`, options: `{}`,
-			want: `.*only a change or drop of a collection expects the collection's options`},
+			want: `.*only a change, rename or drop of a collection expects the collection's options`},
 		{name: "an expected index specification without a key pattern", op: model.OpDropIndex, collection: "users", index: "a_1", spec: `{"name":"a_1"}`,
 			want: `.*the expected index specification has a nonempty key pattern`},
 		{name: "a view dropped without its definition", op: model.OpDropView, collection: "adults",
@@ -126,7 +130,21 @@ func TestOperationValidate_FailurePath(t *testing.T) {
 		{name: "a view that writes", op: model.OpCreateView, collection: "adults", body: `{"viewOn":"users","pipeline":[{"$out":"copy"}]}`,
 			want: `.*a view cannot hold the stage \$out, which writes.*`},
 		{name: "a drop with a body", op: model.OpDropCollection, collection: "users", body: `{"a":true}`, uuid: true,
-			want: `.*a drop carries no body`},
+			want: `.*a drop or a rename carries no body`},
+		{name: "a rename with a body", op: model.OpRenameCollection, collection: "users", to: "people", body: `{"a":true}`, uuid: true,
+			want: `.*a drop or a rename carries no body`},
+		{name: "a rename without its new name", op: model.OpRenameCollection, collection: "users", uuid: true,
+			want: `.*a rename, and only one, names the collection's new name`},
+		{name: "a new name on a drop", op: model.OpDropCollection, collection: "users", to: "people", uuid: true,
+			want: `.*a rename, and only one, names the collection's new name`},
+		{name: "a rename to its own name", op: model.OpRenameCollection, collection: "users", to: "users", uuid: true,
+			want: `.*a rename names another name than the collection's`},
+		{name: "a rename to a protected name", op: model.OpRenameCollection, collection: "users", to: "system.js", uuid: true,
+			want: `.*"system.js" is a namespace MongoDB manages; no rename moves it`},
+		{name: "a rename to a storage name", op: model.OpRenameCollection, collection: "users", to: "ptah.locks", uuid: true,
+			want: `.*"ptah.locks" holds the provider's migration state; no rename moves it`},
+		{name: "a rename that expects neither options nor a UUID", op: model.OpRenameCollection, collection: "users", to: "people",
+			want: `.*a change, rename or drop of a collection expects the collection's options, its UUID or both`},
 		{name: "a gap outside a collection change", op: model.OpModifyIndex, collection: "users", index: "a_1", body: `{"hidden":true}`, gap: true, uuid: true, spec: aKey,
 			want: `.*only a collection modification lowers the validation level`},
 		{name: "an index specification without its name", op: model.OpCreateIndex, collection: "users", index: "a_1", body: `{"key":{"a":{"$numberInt":"1"}}}`, uuid: true,

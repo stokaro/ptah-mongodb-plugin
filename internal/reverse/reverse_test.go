@@ -21,9 +21,19 @@ const database = "app"
 
 // object is one object of a test side: kind, collection (for an index),
 // name, and the options or specification as canonical Extended JSON, as
-// the server reports it and as a declaration states it.
+// the server reports it and as a declaration states it. A declared object
+// may be declared absent, and a declared collection may name the
+// collection it is renamed from.
 type object struct {
 	kind, collection, name, doc string
+	absent                      bool
+	renamedFrom                 string
+}
+
+// gone declares o absent.
+func gone(o object) object {
+	o.absent = true
+	return o
 }
 
 func collection(name, options string) object {
@@ -49,7 +59,7 @@ func normalized(c *qt.C, o object, representation protocol.ValueInput_Representa
 	var payload []byte
 	switch o.kind {
 	case model.KindCollection:
-		collection := model.Collection{Options: doc}
+		collection := model.Collection{Options: doc, RenamedFrom: o.renamedFrom}
 		if observed {
 			collection.Observed = &model.CollectionObservation{Type: "collection", UUID: []byte("0123456789abcdef")}
 		}
@@ -76,12 +86,27 @@ type record struct {
 	value   *protocol.NormalizedValue
 }
 
-// records builds the captured objects of one side.
+// records builds the captured objects of one side. An object declared
+// absent has no record.
 func records(c *qt.C, objects []object, representation protocol.ValueInput_Representation) []record {
 	c.Helper()
 	out := make([]record, 0, len(objects))
 	for _, o := range objects {
-		out = append(out, record{subject: o.subject().Identity(), value: normalized(c, o, representation)})
+		if !o.absent {
+			out = append(out, record{subject: o.subject().Identity(), value: normalized(c, o, representation)})
+		}
+	}
+	return out
+}
+
+// absentCoverage states that the objects declared absent hold no value.
+func absentCoverage(objects []object) []*protocol.ComparisonSubjectCoverage {
+	var out []*protocol.ComparisonSubjectCoverage
+	for _, o := range objects {
+		if o.absent {
+			out = append(out, &protocol.ComparisonSubjectCoverage{Kind: o.kind, Subject: o.subject().Identity(),
+				Knowledge: &protocol.ModelKnowledge{State: protocol.ModelKnowledge_ABSENT}})
+		}
 	}
 	return out
 }
@@ -116,10 +141,11 @@ var identifiers = &protocol.ComparisonIdentifiers{Rules: backend.Description().G
 // does, and returns the changes.
 func changes(c *qt.C, desired []object, current []record) []*protocol.ComparedChange {
 	c.Helper()
+	declared := state(records(c, desired, protocol.ValueInput_DESIRED), protocol.ValueInput_DESIRED)
+	declared.Coverage.Subjects = absentCoverage(desired)
 	compared, err := compare.Comparer{ProviderID: backend.ProviderID}.Compare(&protocol.CompareModelsRequest{
 		Engine: model.Engine, ComparisonId: backend.ComparisonID, Kinds: model.ObjectKinds, DatabasePath: database, Identifiers: identifiers,
-		Desired: state(records(c, desired, protocol.ValueInput_DESIRED), protocol.ValueInput_DESIRED),
-		Current: state(current, protocol.ValueInput_OBSERVED),
+		Desired: declared, Current: state(current, protocol.ValueInput_OBSERVED),
 	})
 	c.Assert(err, qt.IsNil)
 	c.Assert(compared.GetUndecided(), qt.HasLen, 0)
@@ -176,6 +202,19 @@ func left(start []record, reverses []*protocol.ReversedChange) []record {
 			if forward.GetValue() != nil {
 				out = append(out, record{subject: reversed.GetSubject(), value: forward.GetValue()})
 			}
+		}
+	}
+	return out
+}
+
+// declaring is the declaration of start that a comparison with what target
+// leaves reverses: start, and every object target declares that start
+// lacks, declared absent.
+func declaring(start, target []object) []object {
+	out := slices.Clone(start)
+	for _, o := range target {
+		if !o.absent && !slices.ContainsFunc(start, func(s object) bool { return s.subject() == o.subject() }) {
+			out = append(out, gone(o))
 		}
 	}
 	return out
@@ -256,8 +295,9 @@ func TestReverse_RoundTrip(t *testing.T) {
 			},
 		},
 		{
-			name:  "a collection with its index, and a view, dropped",
-			start: []object{collection("users", validator), index("users", "email_1", emailSpec), view("adults", adults)},
+			name:   "a collection with its index, and a view, dropped",
+			start:  []object{collection("users", validator), index("users", "email_1", emailSpec), view("adults", adults)},
+			target: []object{gone(collection("users", "")), gone(index("users", "email_1", "")), gone(view("adults", ""))},
 			want: []string{
 				`collection "users": create the collection the forward change drops, from its definition ` +
 					"[documents the forward change removes are not restored; the rollback restores definitions only]",
@@ -338,7 +378,7 @@ func TestReverse_RoundTrip(t *testing.T) {
 			c.Assert(summaries(reverses), qt.DeepEquals, test.want)
 			after := left(start, reverses)
 			c.Assert(changes(c, test.target, after), qt.HasLen, 0)
-			c.Assert(reversedLines(reverses), qt.DeepEquals, comparedLines(changes(c, test.start, after)))
+			c.Assert(reversedLines(reverses), qt.DeepEquals, comparedLines(changes(c, declaring(test.start, test.target), after)))
 			back := left(after, reversed(c, undoing(reverses)))
 			c.Assert(changes(c, test.start, back), qt.HasLen, 0)
 		})
@@ -363,8 +403,9 @@ func TestReverse_Limitations(t *testing.T) {
 				"[the forward change clears server state that a declaration cannot write back (prepareUnique), so the rollback leaves it cleared]"},
 		},
 		{
-			name:  "a time-series collection dropped",
-			start: []object{collection("weather", `{"timeseries": {"timeField": "at", "granularity": "seconds", "bucketMaxSpanSeconds": {"$numberInt": "3600"}}}`)},
+			name:   "a time-series collection dropped",
+			start:  []object{collection("weather", `{"timeseries": {"timeField": "at", "granularity": "seconds", "bucketMaxSpanSeconds": {"$numberInt": "3600"}}}`)},
+			target: []object{gone(collection("weather", ""))},
 			want: []string{`collection "weather": create the collection the forward change drops, from its definition ` +
 				"[documents the forward change removes are not restored; the rollback restores definitions only]" +
 				" [indexes of a time-series collection are not modeled, so the rollback does not create them again]"},
@@ -377,6 +418,48 @@ func TestReverse_Limitations(t *testing.T) {
 			reverses := reversed(c, planning(forward))
 
 			c.Assert(summaries(reverses), qt.DeepEquals, test.want)
+		})
+	}
+}
+
+// The reverse of a rename renames the collection back, under the subject
+// the forward change names, and changes back what else the forward change
+// changed; reversing that again renames it forward.
+func TestReverse_Rename(t *testing.T) {
+	const (
+		required = `{"validator": {"$jsonSchema": {"required": ["email"]}}}`
+		stricter = `{"validator": {"$jsonSchema": {"required": ["email", "name"]}}}`
+	)
+	for _, test := range []struct {
+		name, options    string
+		summary, reverse string
+		again            string
+	}{
+		{
+			name: "a rename alone", options: required,
+			summary: `collection "people": rename the collection back to "users"`,
+			reverse: `{"action":"rename","before":{"options":{"validator":{"$jsonSchema":{"required":["email"]}}},"observed":{"type":"collection","readOnly":false}},` +
+				`"after":{"options":{"validator":{"$jsonSchema":{"required":["email"]}}}},"from":"people","to":"users"}`,
+			again: `collection "people": rename the collection back to "people"`,
+		},
+		{
+			name: "a rename that changes the validator", options: stricter,
+			summary: `collection "people": rename the collection back to "users", and change it back in place`,
+			reverse: `{"action":"rename","before":{"options":{"validator":{"$jsonSchema":{"required":["email","name"]}}},"observed":{"type":"collection","readOnly":false}},` +
+				`"after":{"options":{"validator":{"$jsonSchema":{"required":["email"]}}}},"fields":["validator"],"from":"people","to":"users"}`,
+			again: `collection "people": rename the collection back to "people", and change it back in place`,
+		},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := testcheck.New(t)
+			start := records(c, []object{collection("users", required)}, protocol.ValueInput_OBSERVED)
+			forward := changes(c, []object{{kind: model.KindCollection, name: "people", doc: test.options, renamedFrom: "users"}}, start)
+
+			reverses := reversed(c, planning(forward))
+
+			c.Assert(summaries(reverses), qt.DeepEquals, []string{test.summary})
+			c.Assert(reversedLines(reverses), qt.DeepEquals, []string{`collection "people": ` + test.reverse})
+			c.Assert(summaries(reversed(c, undoing(reverses))), qt.DeepEquals, []string{test.again})
 		})
 	}
 }

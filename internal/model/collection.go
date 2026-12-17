@@ -3,6 +3,7 @@ package model
 import (
 	"fmt"
 	"slices"
+	"strings"
 
 	"go.mongodb.org/mongo-driver/v2/bson"
 
@@ -47,7 +48,23 @@ var (
 type Collection struct {
 	Options  bson.Raw
 	Observed *CollectionObservation
+	// AllIndexes is set on a desired collection that owns every index the
+	// server holds on it: the comparison drops an index the declaration
+	// leaves out. Without it the declaration owns the indexes it declares
+	// and nothing else. It is never observed.
+	AllIndexes bool
+	// RenamedFrom names the collection of the same database this desired
+	// collection is renamed from, or is empty. It is never observed.
+	RenamedFrom string
 }
+
+// IndexOwnership values, the HCL indexes attribute and the payload's
+// indexes field: a collection owns the indexes it declares, or all of
+// them.
+const (
+	IndexesDeclared = "declared"
+	IndexesAll      = "all"
+)
 
 // CollectionObservation is what listCollections reports about a collection
 // beyond its options. It is never desired state.
@@ -97,6 +114,12 @@ func (c Collection) Payload() ([]byte, error) {
 		options = emptyDocument
 	}
 	d := bson.D{{Key: "options", Value: options}}
+	if c.AllIndexes {
+		d = append(d, bson.E{Key: "indexes", Value: IndexesAll})
+	}
+	if c.RenamedFrom != "" {
+		d = append(d, bson.E{Key: "renamedFrom", Value: c.RenamedFrom})
+	}
 	if c.Observed != nil {
 		observed := bson.D{{Key: "type", Value: c.Observed.Type}}
 		if c.Observed.UUID != nil {
@@ -118,7 +141,7 @@ func DecodeCollection(payload []byte, side Side) (Collection, error) {
 	if err != nil {
 		return Collection{}, fmt.Errorf("%w: %w", ErrPayload, err)
 	}
-	if err := onlyKeys(doc, "options", "observed"); err != nil {
+	if err := onlyKeys(doc, "options", "indexes", "renamedFrom", "observed"); err != nil {
 		return Collection{}, err
 	}
 	options, err := requiredDocument(doc, "options")
@@ -126,6 +149,9 @@ func DecodeCollection(payload []byte, side Side) (Collection, error) {
 		return Collection{}, err
 	}
 	collection := Collection{Options: options}
+	if err := collection.decodeOwnership(doc, observed); err != nil {
+		return Collection{}, err
+	}
 	observation, present := lookup(doc, "observed")
 	switch {
 	case present && !observed:
@@ -138,6 +164,65 @@ func DecodeCollection(payload []byte, side Side) (Collection, error) {
 		}
 	}
 	return collection, nil
+}
+
+// decodeOwnership reads the fields only a desired collection carries:
+// indexes, which is "all" when present, and renamedFrom, a collection name
+// of the same database other than nothing.
+func (c *Collection) decodeOwnership(doc bson.Raw, observed bool) error {
+	indexes, hasIndexes := lookup(doc, "indexes")
+	renamed, hasRenamed := lookup(doc, "renamedFrom")
+	if observed && (hasIndexes || hasRenamed) {
+		return fmt.Errorf("%w: an observed collection carries no index ownership or rename; both are declarations", ErrPayload)
+	}
+	if hasIndexes {
+		if indexes.Type != bson.TypeString || indexes.StringValue() != IndexesAll {
+			return fmt.Errorf("%w: indexes is %q when present", ErrPayload, IndexesAll)
+		}
+		c.AllIndexes = true
+	}
+	if hasRenamed {
+		name, ok := renamed.StringValueOK()
+		if !ok {
+			return fmt.Errorf("%w: renamedFrom is a collection name", ErrPayload)
+		}
+		if err := ValidateRenameSource(name); err != nil {
+			return err
+		}
+		c.RenamedFrom = name
+	}
+	return nil
+}
+
+// ValidateRenameSource refuses a name a declaration cannot rename a
+// collection from: one a rename cannot move ([ValidateRenameName]), and a
+// name with a dot. The provider renames within the session's database
+// only, and a dotted name reads as database.collection, so it is refused
+// rather than taken as a collection of the session's database.
+func ValidateRenameSource(name string) error {
+	if err := ValidateRenameName(name); err != nil {
+		return err
+	}
+	if strings.Contains(name, ".") {
+		return fmt.Errorf("%w: renamed_from %q holds a dot; a rename stays in the session's database, so name the collection alone", ErrDeclaration, name)
+	}
+	return nil
+}
+
+// ValidateRenameName refuses a name a rename cannot move a collection from
+// or to: one that is not a collection name, or a namespace MongoDB or the
+// provider owns.
+func ValidateRenameName(name string) error {
+	if err := ValidateCollectionName(name); err != nil {
+		return err
+	}
+	switch {
+	case ProtectedCollection(name):
+		return fmt.Errorf("%w: %q is a namespace MongoDB manages; no rename moves it", ErrDeclaration, name)
+	case StorageCollection(name) != NoStorage:
+		return fmt.Errorf("%w: %q holds the provider's migration state; no rename moves it", ErrDeclaration, name)
+	}
+	return nil
 }
 
 func decodeObservation(v bson.RawValue) (*CollectionObservation, error) {

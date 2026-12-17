@@ -15,6 +15,10 @@ import (
 //     changed;
 //   - a view is dropped or changed before the namespaces it read are
 //     dropped;
+//   - a collection is renamed before the indexes under its new name change
+//     and before a view that reads the new name is created or changed, and
+//     after the indexes under its old name change: a rename moves the
+//     indexes with the collection;
 //   - on one collection, an index is dropped before another of the same key
 //     pattern is created, and created before one of another key pattern is
 //     dropped, so a renamed index keeps its collection covered when the
@@ -40,6 +44,10 @@ func (r *run) order() {
 // of later.
 func (r *run) precedes(earlier, later *change) bool {
 	switch {
+	case earlier.value.Action == model.ActionRename:
+		return r.needs(later, earlier.value.To) || later.subject.Kind == model.KindIndex && later.subject.Collection == earlier.value.To
+	case later.value.Action == model.ActionRename:
+		return earlier.subject.Kind == model.KindIndex && earlier.subject.Collection == later.value.From
 	case earlier.value.Action == model.ActionCreate && earlier.subject.Kind != model.KindIndex:
 		return r.needs(later, earlier.subject.Name)
 	case later.value.Action == model.ActionDrop && later.subject.Kind != model.KindIndex && earlier.subject.Kind == model.KindView:

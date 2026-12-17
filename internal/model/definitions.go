@@ -60,7 +60,8 @@ func OperationFormat(kind string) string {
 
 var operationDefinitions = map[string]map[string]string{
 	KindCollection: {
-		"op": "createCollection, dropCollection or modifyCollection",
+		"op": "createCollection, dropCollection, modifyCollection or renameCollection",
+		"to": "renameCollection: the collection's new name, in the same database",
 		"body": "createCollection: the options document; modifyCollection: the collMod fields it sets, among validator, validationLevel, " +
 			"validationAction, prepareConstraintValidationLevel, changeStreamPreAndPostImages, cappedSize, cappedMax and expireAfterSeconds",
 	},
@@ -93,7 +94,9 @@ var definitions = map[string]map[string]any{
 			"options": "the options document as createCollection takes it and listCollections reports it: validator, validationLevel, " +
 				"validationAction, collation, changeStreamPreAndPostImages, capped, size, max, clusteredIndex, timeseries, expireAfterSeconds, " +
 				"storageEngine and indexOptionDefaults",
-			"observed": "observed values only: the listCollections type, the collection UUID as observed identity, and the readOnly flag",
+			"indexes":     "desired values only: \"all\" when the declaration owns every index of the collection, absent when it owns the indexes it declares",
+			"renamedFrom": "desired values only: the collection of the same database the declaration renames to this one",
+			"observed":    "observed values only: the listCollections type, the collection UUID as observed identity, and the readOnly flag",
 		},
 	},
 	KindView: {
@@ -133,10 +136,12 @@ func valueModel(kind string, representation protocol.ValueInput_Representation) 
 		format = OperationFormat(kind)
 	case protocol.ValueInput_CHANGE:
 		definition["payload"] = map[string]string{
-			"action": "create, drop or modify; replace for an index",
+			"action": "create, drop or modify; replace for an index; rename for a collection",
 			"before": "the observed value's payload document; absent on create",
 			"after":  "the desired value's payload document; absent on drop",
 			"fields": "the projection fields that differ; absent on create and drop",
+			"from":   "rename only: the name of the collection before describes",
+			"to":     "rename only: the name after declares",
 		}
 	default:
 		maps.Copy(definition, definitions[kind])

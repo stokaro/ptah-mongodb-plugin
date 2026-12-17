@@ -101,7 +101,7 @@ func (o owners) encodeValue(subject model.Subject, payload []byte) (*protocol.So
 	}
 	switch {
 	case object.Collection != nil:
-		return encodeCollection(subject, object.Collection.Options)
+		return encodeCollection(subject, *object.Collection)
 	case object.View != nil:
 		return encodeView(subject, object.View.Options)
 	}
@@ -248,9 +248,12 @@ func (w *writer) fields(doc bson.Raw, spelled []attributeField, what string) err
 	return nil
 }
 
-func encodeCollection(subject model.Subject, options bson.Raw) (*protocol.SourceBlock, error) {
+// encodeCollection writes a collection's block: its options, and what the
+// declaration owns besides, which a value an inspection converted never
+// carries.
+func encodeCollection(subject model.Subject, collection model.Collection) (*protocol.SourceBlock, error) {
 	w := newWriter(CollectionBlock, subject.Name)
-	elements, err := options.Elements()
+	elements, err := collection.Options.Elements()
 	if err != nil {
 		return nil, err
 	}
@@ -258,6 +261,12 @@ func encodeCollection(subject model.Subject, options bson.Raw) (*protocol.Source
 		if err := collectionField(w, element.Key(), element.Value()); err != nil {
 			return nil, err
 		}
+	}
+	if collection.AllIndexes {
+		w.text(indexesAttribute, model.IndexesAll)
+	}
+	if collection.RenamedFrom != "" {
+		w.text(renamedFromAttribute, collection.RenamedFrom)
 	}
 	return w.block, nil
 }

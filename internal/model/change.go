@@ -23,6 +23,9 @@ const (
 	// ActionReplace drops an index and creates it again, for a difference
 	// collMod cannot make.
 	ActionReplace = "replace"
+	// ActionRename renames a collection in its database and then changes
+	// what differs in place.
+	ActionRename = "rename"
 )
 
 // Change is the payload of a CHANGE value: what to do to one object, the
@@ -35,8 +38,12 @@ type Change struct {
 	// After is the desired value's payload document; nil on drop.
 	After bson.Raw
 	// Fields names the projection fields that differ, in order; empty on
-	// create and drop.
+	// create and drop, and on a rename that changes nothing else.
 	Fields []string
+	// From and To are a rename's collection names, in the same database:
+	// the collection Before describes, and the name After declares. The
+	// change's subject is one of them. Empty on every other action.
+	From, To string
 }
 
 // Payload returns the provider payload of c.
@@ -51,6 +58,9 @@ func (c Change) Payload() ([]byte, error) {
 	if len(c.Fields) != 0 {
 		d = append(d, bson.E{Key: "fields", Value: c.Fields})
 	}
+	if c.Action == ActionRename {
+		d = append(d, bson.E{Key: "from", Value: c.From}, bson.E{Key: "to", Value: c.To})
+	}
 	return codec.EncodePayload(d)
 }
 
@@ -63,7 +73,7 @@ func DecodeChange(kind string, payload []byte) (Change, error) {
 	if err != nil {
 		return Change{}, fmt.Errorf("%w: %w", ErrPayload, err)
 	}
-	if err := onlyKeys(doc, "action", "before", "after", "fields"); err != nil {
+	if err := onlyKeys(doc, "action", "before", "after", "fields", "from", "to"); err != nil {
 		return Change{}, err
 	}
 	action, ok := lookup(doc, "action")
@@ -97,6 +107,13 @@ func DecodeChange(kind string, payload []byte) (Change, error) {
 			change.Fields = append(change.Fields, name.StringValue())
 		}
 	}
+	for key, target := range map[string]*string{"from": &change.From, "to": &change.To} {
+		if v, ok := lookup(doc, key); ok {
+			if *target, ok = v.StringValueOK(); !ok {
+				return Change{}, fmt.Errorf("%w: %s is a collection name", ErrPayload, key)
+			}
+		}
+	}
 	if err := change.validate(kind); err != nil {
 		return Change{}, err
 	}
@@ -105,11 +122,17 @@ func DecodeChange(kind string, payload []byte) (Change, error) {
 
 func (c Change) validate(kind string) error {
 	actions := []string{ActionCreate, ActionDrop, ActionModify}
-	if kind == KindIndex {
+	switch kind {
+	case KindIndex:
 		actions = append(actions, ActionReplace)
+	case KindCollection:
+		actions = append(actions, ActionRename)
 	}
 	if !slices.Contains(actions, c.Action) {
 		return fmt.Errorf("%w: the action is not one a %s change takes (%s)", ErrPayload, shortKind(kind), strings.Join(actions, ", "))
+	}
+	if err := c.validateNames(); err != nil {
+		return err
 	}
 	switch c.Action {
 	case ActionCreate:
@@ -120,10 +143,38 @@ func (c Change) validate(kind string) error {
 		if c.Before == nil || c.After != nil || len(c.Fields) != 0 {
 			return fmt.Errorf("%w: a drop carries the observed value alone", ErrPayload)
 		}
+	case ActionRename:
+		return c.validateRename()
 	default:
 		if c.Before == nil || c.After == nil || len(c.Fields) == 0 {
 			return fmt.Errorf("%w: a %s carries both values and the fields that differ", ErrPayload, c.Action)
 		}
+	}
+	return nil
+}
+
+// validateRename refuses a rename without both values, or whose names are
+// not two collection names a rename may move between.
+func (c Change) validateRename() error {
+	if c.Before == nil || c.After == nil || c.From == "" || c.To == "" {
+		return fmt.Errorf("%w: a rename carries both values and both names", ErrPayload)
+	}
+	if err := ValidateRenameName(c.From); err != nil {
+		return err
+	}
+	if err := ValidateRenameName(c.To); err != nil {
+		return err
+	}
+	if c.From == c.To {
+		return fmt.Errorf("%w: a rename moves a collection to another name", ErrPayload)
+	}
+	return nil
+}
+
+// validateNames refuses names on any action but a rename.
+func (c Change) validateNames() error {
+	if c.Action != ActionRename && (c.From != "" || c.To != "") {
+		return fmt.Errorf("%w: only a rename names a collection's old and new name", ErrPayload)
 	}
 	return nil
 }
@@ -165,15 +216,38 @@ func (c Change) effect(kind string) effect {
 			return effect{protocol.ChangeSemantics_ADDITIVE, "creates the " + shortKind(kind), false, false}
 		}
 	case ActionDrop:
-		if kind == KindCollection {
+		switch {
+		case kind == KindCollection:
 			return effect{protocol.ChangeSemantics_DESTRUCTIVE, "drops the collection and every document in it", true, false}
+		case kind == KindIndex && trueField(before, "unique"):
+			return effect{protocol.ChangeSemantics_DESTRUCTIVE, "drops a unique index: the server stops refusing documents that share its key", false, false}
+		case kind == KindIndex && hasField(before, "expireAfterSeconds"):
+			return effect{protocol.ChangeSemantics_DESTRUCTIVE, "drops a TTL index: documents stop expiring, so data the retention removes is kept", false, false}
 		}
 		return effect{protocol.ChangeSemantics_BEHAVIORAL, "drops the " + shortKind(kind) + "; no stored document is removed", false, false}
-	case ActionReplace:
-		if shortens(after, before, "expireAfterSeconds") {
-			return effect{protocol.ChangeSemantics_DESTRUCTIVE, "builds the index again with a new or shorter TTL, which deletes documents", true, true}
+	case ActionRename:
+		// What the rename changes besides the name is rated as a modify
+		// rates it, from the operands.
+		if changed := (Change{Action: ActionModify, Before: c.Before, After: c.After}).effect(kind); changed.impact == protocol.ChangeSemantics_DESTRUCTIVE {
+			return effect{changed.impact, "renames the collection, and " + changed.reason, changed.removes, false}
 		}
-		return effect{protocol.ChangeSemantics_BEHAVIORAL, "drops the index and builds it again with the declared specification", false, true}
+		return effect{protocol.ChangeSemantics_BEHAVIORAL, "renames the collection in its database; a reader or writer of the old name finds no collection", false, false}
+	case ActionReplace:
+		// The replacement drops the index first, so until the new one is
+		// built the collection has neither: what the old one enforced
+		// lapses for that window.
+		switch {
+		case shortens(after, before, "expireAfterSeconds"):
+			return effect{protocol.ChangeSemantics_DESTRUCTIVE, "builds the index again with a new or shorter TTL, which deletes documents", true, true}
+		case trueField(before, "unique"):
+			return effect{protocol.ChangeSemantics_DESTRUCTIVE, "drops a unique index and builds it again: until the build ends the server accepts " +
+				"documents that share its key, and a build over them fails", false, true}
+		case hasField(before, "expireAfterSeconds"):
+			return effect{protocol.ChangeSemantics_DESTRUCTIVE, "drops a TTL index and builds it again: documents do not expire until the build ends, " +
+				"or at all when the new index has no TTL", false, true}
+		}
+		return effect{protocol.ChangeSemantics_BEHAVIORAL, "drops the index and builds it again with the declared specification; queries have neither " +
+			"index until the build ends", false, true}
 	}
 	switch {
 	case kind == KindIndex && shortens(after, before, "expireAfterSeconds"):

@@ -55,8 +55,17 @@ func (r *comparison) compareCollections(subject model.Subject, desired, current 
 	if desired.Shape() == model.ShapeCapped {
 		modifiable = cappedModifiable
 	}
-	r.decide(subject, fields, modifiable, desiredEntry, currentEntry,
-		"collMod cannot change "+strings.Join(withoutAll(fields, modifiable), ", ")+" of an existing "+string(desired.Shape())+" collection")
+	reason := "collMod cannot change " + strings.Join(withoutAll(fields, modifiable), ", ") + " of an existing " + string(desired.Shape()) + " collection"
+	source, renamed := r.renamed[subject.Name]
+	if !renamed {
+		r.decide(subject, fields, modifiable, desiredEntry, currentEntry, reason)
+		return
+	}
+	if len(withoutAll(fields, modifiable)) != 0 {
+		r.undecide(subject, reason)
+		return
+	}
+	r.plan(subject, model.Change{Action: model.ActionRename, Before: currentEntry.payload, After: desiredEntry.payload, Fields: fields, From: source, To: subject.Name})
 }
 
 // decide plans a modify change when every differing field is modifiable,
@@ -231,6 +240,8 @@ func (r *comparison) indexCreatable(subject model.Subject) (creation, string) {
 		return undecidable, inheritedConflict
 	case subject.Name == model.IDIndexName:
 		return undecidable, "the _id index exists with its collection and is never created on its own"
+	case r.declaredAbsent(owner):
+		return undecidable, "the index's collection is declared absent"
 	case held || declared:
 		return creatable, ""
 	case view:
@@ -240,8 +251,12 @@ func (r *comparison) indexCreatable(subject model.Subject) (creation, string) {
 	}
 }
 
+// compareCurrentOnly drops an object the server holds and the declaration
+// owns without declaring it (see owned). MongoDB's own collections, the
+// _id index, a clustered collection's index and the indexes of a
+// time-series collection are never dropped.
 func (r *comparison) compareCurrentOnly(subject model.Subject, current entry) {
-	if !known(knowledge(r.desired.coverage, subject.Kind, subject.Identity(), r.database).GetState()) {
+	if !r.owned(subject) {
 		return
 	}
 	switch subject.Kind {

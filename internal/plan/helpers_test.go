@@ -22,10 +22,19 @@ const database = "app"
 
 // object is one object of a test side: kind, collection (for an index),
 // name, and the options or specification as canonical Extended JSON. An
-// observed collection carries a UUID unless noUUID is set.
+// observed collection carries a UUID unless noUUID is set. A declared
+// object may be declared absent, and a declared collection may own all its
+// indexes or name the collection it is renamed from.
 type object struct {
 	kind, collection, name, doc string
-	noUUID                      bool
+	noUUID, absent, allIndexes  bool
+	renamedFrom                 string
+}
+
+// gone declares o absent.
+func gone(o object) object {
+	o.absent = true
+	return o
 }
 
 func collection(name, options string) object {
@@ -53,7 +62,7 @@ func normalized(c *qt.C, o object, representation protocol.ValueInput_Representa
 	var payload []byte
 	switch o.kind {
 	case model.KindCollection:
-		collection := model.Collection{Options: doc}
+		collection := model.Collection{Options: doc, AllIndexes: o.allIndexes, RenamedFrom: o.renamedFrom}
 		if observed {
 			collection.Observed = &model.CollectionObservation{Type: "collection"}
 			if !o.noUUID {
@@ -95,6 +104,12 @@ func state(c *qt.C, objects []object, representation protocol.ValueInput_Represe
 	}
 	for _, o := range objects {
 		subject := model.Subject{Kind: o.kind, Collection: o.collection, Name: o.name}
+		if o.absent {
+			s.Coverage.Subjects = append(s.Coverage.Subjects, &protocol.ComparisonSubjectCoverage{
+				Kind: o.kind, Subject: subject.Identity(), Knowledge: &protocol.ModelKnowledge{State: protocol.ModelKnowledge_ABSENT},
+			})
+			continue
+		}
 		s.Records = append(s.Records, &protocol.ComparisonRecord{Kind: o.kind, Subject: subject.Identity(), Value: normalized(c, o, representation)})
 	}
 	slices.SortFunc(s.Records, func(a, b *protocol.ComparisonRecord) int {
@@ -154,6 +169,9 @@ func steps(c *qt.C, result *protocol.PlannedFeatures) []string {
 			c.Assert(value.GetId(), qt.Equals, step.GetId().GetName())
 			c.Assert(step.GetMetadata().GetImpact(), qt.Equals, value.GetOperationSemantics().GetImpact())
 			target := operation.Collection
+			if operation.To != "" {
+				target += "->" + operation.To
+			}
 			if operation.Index != "" {
 				target += "." + operation.Index
 			}

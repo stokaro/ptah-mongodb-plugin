@@ -20,6 +20,20 @@ const (
 	ViewBlock       = "mongodb_view"
 )
 
+// The attributes that say what a declaration owns rather than what an
+// object holds.
+const (
+	// absentAttribute declares that the object must not exist: a plan drops
+	// it when the server holds it.
+	absentAttribute = "absent"
+	// indexesAttribute is "declared", the default, or "all": a collection
+	// that owns all its indexes drops the ones it does not declare.
+	indexesAttribute = "indexes"
+	// renamedFromAttribute names the collection of the same database a
+	// declared collection is renamed from.
+	renamedFromAttribute = "renamed_from"
+)
+
 // The child block types.
 const (
 	collationChild = "collation"
@@ -83,6 +97,7 @@ func Claims() []*protocol.HCLSourceBlock {
 				attribute("capped", flag), attribute("size", number), attribute("max", number),
 				attribute("expire_after_seconds", number), attribute("change_stream_pre_and_post_images", flag),
 				attribute("storage_engine", str), attribute("index_option_defaults", str),
+				attribute(absentAttribute, flag), attribute(indexesAttribute, str), attribute(renamedFromAttribute, str),
 			},
 			Children: []*protocol.HCLSourceChild{
 				collationClaim(),
@@ -97,6 +112,7 @@ func Claims() []*protocol.HCLSourceBlock {
 				attribute("collection", str), attribute("unique", flag), attribute("sparse", flag), attribute("hidden", flag),
 				attribute("partial_filter", str), attribute("ttl_seconds", number), attribute("wildcard_projection", str),
 				attribute("weights", str), attribute("default_language", str), attribute("language_override", str),
+				attribute(absentAttribute, flag),
 			},
 			Children: []*protocol.HCLSourceChild{
 				{Type: keyChild, Unlabeled: true, Attributes: []*protocol.HCLSourceAttribute{attribute("path", str), attribute("kind", str)}},
@@ -106,7 +122,7 @@ func Claims() []*protocol.HCLSourceBlock {
 		{
 			Site: protocol.HCLSourceBlock_TOP_LEVEL, Type: ViewBlock, Naming: protocol.HCLSourceBlock_JOINED_NAME, Selector: ViewBlock,
 			Models:     []string{model.KindView},
-			Attributes: []*protocol.HCLSourceAttribute{attribute("view_on", str), attribute("pipeline", str)},
+			Attributes: []*protocol.HCLSourceAttribute{attribute("view_on", str), attribute("pipeline", str), attribute(absentAttribute, flag)},
 			Children:   []*protocol.HCLSourceChild{collationClaim()},
 		},
 	}

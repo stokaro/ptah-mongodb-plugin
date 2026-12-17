@@ -3,7 +3,8 @@
 // change of the same kind that the planner plans as any other: the reverse
 // of a creation drops what it created, the reverse of a drop creates the
 // definition it dropped, and the reverse of a change from one definition to
-// another changes it back. Each reverse change names the state the forward
+// another changes it back; the reverse of a rename renames the collection
+// back to the name it had. Each reverse change names the state the forward
 // change leaves, which the reverse plan reads as the current state, and
 // what the reverse cannot recover: documents a drop, a TTL or a capped
 // limit removed are gone, and a reverse restores definitions only.
@@ -125,6 +126,9 @@ func leaves(subject model.Subject, change model.Change) ([]byte, error) {
 		if after.Shape() == model.ShapeTimeSeries {
 			kind = "timeseries"
 		}
+		// What the declaration owns and where it came from are not
+		// observed: the server holds a collection with its options.
+		after.AllIndexes, after.RenamedFrom = false, ""
 		after.Observed = &model.CollectionObservation{Type: kind}
 		return after.Payload()
 	case model.KindView:
@@ -163,19 +167,18 @@ func undo(subject model.Subject, forward model.Change, left []byte) (*model.Chan
 		}
 		return &model.Change{Action: model.ActionCreate, After: restored}, "create the " + label + " the forward change drops, from its definition", nil
 	}
-	restored, err := model.DesiredPayload(subject, forward.Before)
-	if err != nil {
-		return nil, "", err
-	}
-	desired, err := model.DecodeObject(subject, restored, model.Desired)
-	if err != nil {
-		return nil, "", err
-	}
-	current, err := model.DecodeObject(subject, left, model.Observed)
+	restored, desired, current, err := restoring(subject, forward, left)
 	if err != nil {
 		return nil, "", err
 	}
 	fields := model.DifferingFields(desired.Project(), current.Project())
+	if forward.Action == model.ActionRename {
+		strategy := fmt.Sprintf("rename the collection back to %q", forward.From)
+		if len(fields) != 0 {
+			strategy += ", and change it back in place"
+		}
+		return &model.Change{Action: model.ActionRename, Before: left, After: restored, Fields: fields, From: forward.To, To: forward.From}, strategy, nil
+	}
 	if len(fields) == 0 {
 		return nil, "nothing to run: the definition the forward change found is the one it leaves", nil
 	}
@@ -184,6 +187,24 @@ func undo(subject model.Subject, forward model.Change, left []byte) (*model.Chan
 		action, strategy = model.ActionReplace, "drop the index and create it again with the specification the forward change found"
 	}
 	return &model.Change{Action: action, Before: left, After: restored, Fields: fields}, strategy, nil
+}
+
+// restoring returns the declaration of what the forward change found, that
+// declaration read, and what the forward change leaves, read.
+func restoring(subject model.Subject, forward model.Change, left []byte) ([]byte, model.Object, model.Object, error) {
+	restored, err := model.DesiredPayload(subject, forward.Before)
+	if err != nil {
+		return nil, model.Object{}, model.Object{}, err
+	}
+	desired, err := model.DecodeObject(subject, restored, model.Desired)
+	if err != nil {
+		return nil, model.Object{}, model.Object{}, err
+	}
+	current, err := model.DecodeObject(subject, left, model.Observed)
+	if err != nil {
+		return nil, model.Object{}, model.Object{}, err
+	}
+	return restored, desired, current, nil
 }
 
 // limitations are what the reverse of a change cannot recover: the
