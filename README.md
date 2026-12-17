@@ -33,8 +33,9 @@ docs.ptah.run with Ptah's own pages:
 | [Change MongoDB indexes safely](docs/index-changes.md) | a unique index on duplicates, TTL deletion, a key change, hiding and dropping an index |
 | [Recover a stopped MongoDB migration](docs/recover-a-stopped-migration.md) | an `UNKNOWN` unit, its checkpoint, `ptah migrations repair`, the history and transactions |
 | [Using the MongoDB provider with Ptah](docs/usage.md) | installing the provider, the address and `authSource`, sessions and reads, privileges by workflow, the lock and the history collections, recovering a stale lock or a unit with an unknown outcome |
-| [Declaring MongoDB objects](docs/declarations.md) | the `mongodb_collection`, `mongodb_index` and `mongodb_view` blocks, canonical Extended JSON documents, index keys, the target database, export |
-| [Migrations on MongoDB](docs/migrations.md) | planned operations and their effects, the `mongodb.json` file, document operations, outcomes, backfills, down migrations, the history document |
+| [Declaring MongoDB objects](docs/declarations.md) | the `mongodb_collection`, `mongodb_index` and `mongodb_view` blocks, canonical Extended JSON documents, index keys, what a schema owns, absent objects, renames, the target database, export |
+| [Migrations on MongoDB](docs/migrations.md) | planned operations and their effects, the `mongodb.json` file, generating and running migrations, outcomes, down migrations, the history document |
+| [MongoDB document operations](docs/document-operations.md) | the `insert`, `update`, `delete`, `assert` and `backfill` units, the bound on writes of many documents, preconditions, checkpoints, backfills |
 | [What the MongoDB provider refuses](docs/limitations.md) | the disposition of each feature area, the changes MongoDB refuses and those the provider does not plan, the servers it does not change, support by release line |
 | [MongoDB commands per workflow](docs/performance.md) | the commands inspect, plan, apply and a backfill send, and what makes them grow |
 

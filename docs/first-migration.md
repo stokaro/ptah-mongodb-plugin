@@ -133,8 +133,10 @@ validator asks for. A bare `10` would be refused, because it does not say
 which type you meant.
 
 Every migration has a down file too. Ptah derives no reverse of a document
-operation, so write the compensating unit yourself and save it as
-`migrations/2000000000_seed_plans.down.mongodb.json`:
+operation, so write the compensating unit yourself. A delete of many
+documents states `expectedAtMost`, the most documents its filter may match;
+the provider counts them first and deletes nothing when there are more. Save
+it as `migrations/2000000000_seed_plans.down.mongodb.json`:
 
 <!-- guide: file migrations/2000000000_seed_plans.down.mongodb.json -->
 ```json
@@ -142,7 +144,8 @@ operation, so write the compensating unit yourself and save it as
   "formatVersion": {"$numberInt": "1"},
   "provider": "github.com/stokaro/ptah-mongodb-plugin",
   "units": [
-    {"op": "delete", "collection": "plans", "filter": {"_id": {"$in": ["free", "team"]}}, "multi": true}
+    {"op": "delete", "collection": "plans", "filter": {"_id": {"$in": ["free", "team"]}}, "multi": true,
+      "expectedAtMost": {"$numberLong": "2"}}
   ]
 }
 ```
@@ -205,6 +208,38 @@ Expected output on standard output:
 <!-- guide: stdout -->
 ```text
 2
+```
+
+## Roll back the seed
+
+`ptah migrations down` runs the down file of the newest applied migration.
+`--limit 1` rolls back that one, and `--confirm` answers the prompt:
+
+<!-- guide: run -->
+```console
+ptah migrations down --db-url "$MONGODB_URL" --migrations-dir migrations --limit 1 --confirm
+ptah migrations status --db-url "$MONGODB_URL" --migrations-dir migrations
+```
+
+Expected output on standard output:
+
+<!-- guide: stdout -->
+```text
+Applied Migrations: 1
+```
+
+The delete removed the two plans, and the collection stays:
+
+<!-- guide: mongosh -->
+```javascript
+db.plans.countDocuments()
+```
+
+Expected output on standard output:
+
+<!-- guide: stdout -->
+```text
+0
 ```
 
 ## Next steps

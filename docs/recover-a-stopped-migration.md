@@ -81,7 +81,9 @@ db.accounts.insertMany([
 ## A unit that stops part of the way
 
 This migration gives every account a bonus of 10. Account 3 would go past the
-cap, so the validator refuses that document. Save
+cap, so the validator refuses that document. An update of many documents
+states `expectedAtMost`, the most documents its filter may match: the provider
+counts the matches first and writes nothing when there are more. Save
 `migrations/1767225600_bonus.up.mongodb.json`:
 
 <!-- guide: file migrations/1767225600_bonus.up.mongodb.json -->
@@ -91,7 +93,8 @@ cap, so the validator refuses that document. Save
   "provider": "github.com/stokaro/ptah-mongodb-plugin",
   "units": [
     {"op": "update", "collection": "accounts", "filter": {},
-      "update": {"$inc": {"balance": {"$numberInt": "10"}}}, "multi": true}
+      "update": {"$inc": {"balance": {"$numberInt": "10"}}}, "multi": true,
+      "expectedAtMost": {"$numberLong": "10"}}
   ]
 }
 ```
@@ -105,7 +108,8 @@ And its down file, `migrations/1767225600_bonus.down.mongodb.json`:
   "provider": "github.com/stokaro/ptah-mongodb-plugin",
   "units": [
     {"op": "update", "collection": "accounts", "filter": {},
-      "update": {"$inc": {"balance": {"$numberInt": "-10"}}}, "multi": true}
+      "update": {"$inc": {"balance": {"$numberInt": "-10"}}}, "multi": true,
+      "expectedAtMost": {"$numberLong": "10"}}
   ]
 }
 ```
@@ -235,9 +239,9 @@ ptah migrations repair --db-url "$MONGODB_URL" --migrations-dir migrations --ver
 
 `--resume-from` runs the units from the one you name instead, for when the
 right fix is to run the rest of the migration. It runs the stopped unit again
-from its start, and so does a rerun with `ptah migrations up`, so choose
-either only when that is what you want. While the unit's record is in
-`ptah.checkpoints`, the provider refuses both.
+from its start, so choose it only when that is what you want; while the
+unit's record is in `ptah.checkpoints`, the provider refuses it.
+`ptah migrations up` refuses to run a migration in a dirty state at all.
 
 ## Verify
 
@@ -286,7 +290,7 @@ recovers a lock whose owner stopped.
 ## Next steps
 
 - [Change a field with expand, backfill and contract](expand-backfill-contract.md)
-  uses a backfill that resumes on its own after a stop.
+  uses a backfill that resumes where it stopped.
 - Ptah's
   [Repair a dirty revision state](https://docs.ptah.run/edge/versioned/maintain-history/#repair-a-dirty-revision-state)
   describes the repair flags for every engine.

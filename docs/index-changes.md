@@ -243,12 +243,11 @@ placed_ttl: a TTL index deletes the documents it expires, existing ones included
 Without `--auto-approve`, Ptah prints the plan's rating and asks before it
 applies a destructive plan. This guide does not apply the TTL.
 
-## Change an index's key with a second index
+## Change an index's key
 
-MongoDB cannot change an index's key pattern in place. Replacing the index
-means dropping it and building it again, and in between, queries that used it
-scan the collection. Ptah refuses to plan such a replacement. Give
-`customer_1` a second key to see the refusal. Save `schema.hcl`:
+MongoDB cannot change an index's key pattern in place, so Ptah replaces the
+index: it drops it and builds it again under the same name. Give `customer_1`
+a second key to see the plan. Save `schema.hcl`:
 
 <!-- guide: file schema.hcl -->
 ```hcl
@@ -280,18 +279,25 @@ mongodb_index "number_1" {
 ```
 
 <!-- guide: run -->
-```console exits=2
+```console
 ptah schema apply --db-url "$MONGODB_URL" --schema-file schema.hcl --tx-mode none --dry-run
 ```
 
-Expected output on standard error:
+Expected output on standard output:
 
-<!-- guide: stderr -->
+<!-- guide: stdout -->
 ```text
-customer_1 requires replacing an object this host cannot replace
+customer_1: drops the index to build it again: queries have neither index until the build ends (warning)
+customer_1: builds an index; the build uses disk and competes with the workload (safe)
 ```
 
-Build the new index under another name beside the old one instead. Both serve
+Between the drop and the end of the build, a query that used the index scans
+the collection. The drop of a unique index is rated destructive, because the
+collection accepts duplicates until the build ends. This guide does not apply
+the replacement.
+
+To keep an index serving queries throughout, build the new index under
+another name beside the old one instead. Both serve
 queries while the new one builds. Save `schema.hcl`:
 
 <!-- guide: file schema.hcl -->

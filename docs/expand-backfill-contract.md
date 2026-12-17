@@ -156,8 +156,7 @@ The backfill is a migration file. Save it as
     {"op": "backfill", "collection": "users",
       "filter": {"emailLower": {"$exists": false}},
       "update": [{"$set": {"emailLower": {"$toLower": "$email"}}}],
-      "batchSize": {"$numberInt": "2"}, "timeBudget": "10m", "converges": true,
-      "expectedAtMost": {"$numberLong": "1000"}},
+      "batchSize": {"$numberInt": "2"}, "timeBudget": "10m", "converges": true},
     {"op": "assert", "collection": "users", "filter": {"emailLower": {"$exists": false}}, "expect": "absent"}
   ]
 }
@@ -169,9 +168,6 @@ The backfill is bounded at every level:
   updates the documents among them that still match `filter`. Each batch is
   one `find` and one `update` of at most two documents here; use a size such
   as 1000 on a real collection.
-- `expectedAtMost` is the most documents you expect it to change. A backfill
-  that would change more stops, rather than rewrite more of the collection
-  than you meant.
 - `timeBudget` stops it between batches once ten minutes have passed. It saves
   the last `_id` it handled in `ptah.checkpoints` after each batch.
 - `converges: true` says that the update makes each document stop matching the
@@ -309,12 +305,17 @@ Applied Migrations: 1
 
 ## Failure modes
 
-- **The backfill stops part of the way.** The outcome is `UNKNOWN` and the
-  record stays in `ptah.checkpoints`. Because the backfill converges, rerun
-  `ptah migrations up`: it resumes after the saved `_id`.
-- **The backfill would change more documents than `expectedAtMost`.** It
-  stops. Find out why the collection holds more documents than you expected
-  before you raise the bound.
+- **The backfill stops part of the way**, at its `timeBudget` or when the
+  connection breaks. The outcome is `UNKNOWN`, the migration is dirty, and the
+  record keeps the last `_id` the backfill handled. Because the backfill
+  converges, resume it with
+  `ptah migrations repair --version 1767225600 --resume-from 1`: it continues
+  after the saved `_id`, as `ptah migrations status` suggests.
+- **The update does not take a document out of the filter.** After each
+  batch the backfill checks that none of the batch's documents still match.
+  When one does, `converges: true` was wrong, and a resumed run would update
+  that document again. The run stops as `UNKNOWN` and marks its record as not
+  resumable; correct the unit and delete the record before you rerun.
 - **The `assert` fails.** A writer still inserts users without the field.
   Deploy it, then rerun.
 - **The tightened validator is planned before the backfill ran.** MongoDB
@@ -328,5 +329,5 @@ Applied Migrations: 1
 ## Next steps
 
 - [Change indexes safely](index-changes.md) before you index the new field.
-- [Migrations on MongoDB](migrations.md#backfills) is the reference for
-  backfills and document operations.
+- [MongoDB document operations](document-operations.md#backfills) is the
+  reference for backfills and the other document operations.

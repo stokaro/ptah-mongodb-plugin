@@ -270,7 +270,10 @@ or was canceled, the server reported a write concern error, or an update of
 many documents failed part of the way. Ptah stops the migration, and the
 provider never runs such a unit again on its own. For a document operation, the
 unit's record stays in `ptah.checkpoints`, and a rerun of that unit is refused
-until the record is gone. A converging backfill is the exception: it resumes.
+until the record is gone. A converging backfill is the exception: it resumes,
+unless its record is marked as not resumable. The provider marks it when a
+batch leaves a document its update did not take out of the backfill's filter,
+because resuming would apply the update to that document again.
 
 To recover:
 
@@ -296,9 +299,10 @@ To recover:
 4. Tell Ptah how the migration stands. `ptah migrations repair` with
    `--resume-from` runs the units from the one you name and records the
    migration applied; with `--force`, it records the migration applied without
-   running anything, for when you finished it by hand. A rerun with
-   `ptah migrations up` runs the unit again from its start, so choose it only
-   when that is what you want.
+   running anything, for when you finished it by hand. A resumed unit runs
+   again from its start, except a converging backfill, which resumes after the
+   last `_id` it saved. `ptah migrations up` refuses a migration in a dirty
+   state.
 
 [Repair a dirty revision state](https://docs.ptah.run/edge/versioned/maintain-history/#repair-a-dirty-revision-state)
 describes the repair flags for every engine.

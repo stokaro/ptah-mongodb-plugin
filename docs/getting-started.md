@@ -163,7 +163,7 @@ Native operation: ptah.run/mongodb/collection
   users: creates a namespace that does not exist (safe)
   Access unchanged: MongoDB collection, index and view metadata grants no privileges
 Native operation: ptah.run/mongodb/index
-  [database=""; namespace=["users"]] email_1: a unique index refuses duplicate writes, and its build fails on duplicates (warning)
+  [namespace=["users"]] email_1: a unique index refuses duplicate writes, and its build fails on duplicates (warning)
   Access unchanged: MongoDB collection, index and view metadata grants no privileges
 ```
 
