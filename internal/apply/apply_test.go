@@ -403,6 +403,14 @@ func TestExecute_FailurePath(t *testing.T) {
 				`documents share a key; the index stays prepared and refuses new duplicates until they are resolved`,
 		},
 		{
+			name:       "the constraint level over documents the validator refuses",
+			server:     server{identity: mongo90, fcv: "9.0", namespaces: held, answers: []answer{{err: &connect.RefusedError{Code: 12370902, Name: "Location12370902"}}}},
+			operations: []model.Operation{modifyUsers(`{"validationLevel": "constraint"}`, model.Expectation{UUID: uuid, Server: model.ServerLine})},
+			outcome:    protocol.Execution_NOT_APPLIED, sent: 1,
+			reason: `modifyCollection of collection "users": the server refused the command (Location12370902, 12370902): ` +
+				`documents do not satisfy the validator; the collection stays at the strict level, prepared, with the validator the plan set, until they are corrected`,
+		},
+		{
 			name:       "an index whose key pattern changed",
 			server:     server{identity: mongo90, namespaces: held, indexes: map[string]bson.Raw{"users.email_1": doc(`{"key": {"email": -1}, "name": "email_1"}`)}},
 			operations: []model.Operation{{Op: model.OpDropIndex, Collection: "users", Index: "email_1", Expect: model.Expectation{UUID: uuid, Index: emailSpec}}},
