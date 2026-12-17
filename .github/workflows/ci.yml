@@ -116,7 +116,8 @@ jobs:
   # provider declares (internal/backend.Description). Each test takes a
   # database of its own and drops it when it ends. A live test never skips:
   # without PTAH_MONGODB_TEST_URI it fails, and scripts/run-live-tests.sh
-  # fails a run in which any test skipped.
+  # fails a run in which any test skipped. The tests that drive a ptah binary
+  # run in the host job, which builds one.
   live-standalone:
     name: live (mongo:${{ matrix.line }}, standalone)
     runs-on: ubuntu-latest
@@ -156,12 +157,9 @@ jobs:
         env:
           IMAGE: mongo:${{ matrix.line }}
         run: sh scripts/start-shard-member.sh "$IMAGE"
-      - run: sh scripts/run-live-tests.sh
-  # The same tests against a single-node replica set of each line. A service
-  # container cannot be given a command, and mongod takes its replica set
-  # name only from its command line or a configuration file, so this job
-  # starts the server itself and initiates the set with the address the tests
-  # connect to.
+      - run: sh scripts/run-live-tests.sh -skip '^TestHost'
+  # The same tests against a single-node replica set of each line, which
+  # scripts/start-replica-set.sh starts.
   live-replica-set:
     name: live (mongo:${{ matrix.line }}, replica set)
     runs-on: ubuntu-latest
@@ -184,27 +182,96 @@ jobs:
       - name: Start a single-node replica set
         env:
           IMAGE: mongo:${{ matrix.line }}
-        run: |
-          set -euo pipefail
-          docker run -d --name mongodb -p 27017:27017 "$IMAGE" mongod --replSet rs0 --bind_ip_all
-          for _ in $(seq 60); do
-            if docker exec mongodb mongosh --quiet --eval 'db.runCommand({ping: 1}).ok' >/dev/null 2>&1; then
-              break
-            fi
-            sleep 2
-          done
-          docker exec mongodb mongosh --quiet --eval 'rs.initiate({_id: "rs0", members: [{_id: 0, host: "127.0.0.1:27017"}]})'
-          for _ in $(seq 60); do
-            if [ "$(docker exec mongodb mongosh --quiet --eval 'db.hello().isWritablePrimary')" = true ]; then
-              exit 0
-            fi
-            sleep 2
-          done
-          echo "the replica set elected no primary" >&2
-          exit 1
+        run: sh scripts/start-replica-set.sh "$IMAGE" 27017
       # The member of a shard's replica set the provider must not change.
       - name: Start a member of a shard's replica set
         env:
           IMAGE: mongo:${{ matrix.line }}
         run: sh scripts/start-shard-member.sh "$IMAGE"
-      - run: sh scripts/run-live-tests.sh
+      - run: sh scripts/run-live-tests.sh -skip '^TestHost'
+  # The TestHost tests drive a ptah binary as a user does: providers check,
+  # schema plan, apply and inspect, and the migrations verbs, with a manifest
+  # that pins the provider the test builds. Each leg builds the host
+  # scripts/resolve-host.sh names, as the lint-contract legs read it, and runs
+  # the tests against a standalone server with authentication and a
+  # single-node replica set of one line, with the shard member beside them.
+  # PTAH_HOST_TEST_BIN names the host binary and PTAH_HOST_TEST_REF the ref
+  # it was built from; without the first a host test fails rather than skips.
+  host:
+    name: host (${{ matrix.host }}, mongo:${{ matrix.line }})
+    runs-on: ubuntu-latest
+    continue-on-error: ${{ matrix.host == 'master' }}
+    strategy:
+      fail-fast: false
+      matrix:
+        host: [release, master, ref]
+        line: ['8.0', '9.0']
+    env:
+      GOWORK: 'off'
+      PTAH_MONGODB_TEST_LINE: ${{ matrix.line }}
+      PTAH_MONGODB_TEST_SHARD_URI: mongodb://127.0.0.1:27018/?replicaSet=sh0
+    services:
+      mongodb:
+        image: mongo:${{ matrix.line }}
+        env:
+          MONGO_INITDB_ROOT_USERNAME: root
+          MONGO_INITDB_ROOT_PASSWORD: ptah-ci-root
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping: 1}).ok'"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: Resolve the host
+        id: host
+        env:
+          GH_TOKEN: ${{ github.token }}
+          HOST: ${{ matrix.host }}
+        run: scripts/resolve-host.sh "$HOST"
+      - name: Check out the host
+        if: steps.host.outputs.skip != 'true'
+        uses: actions/checkout@v7
+        with:
+          repository: stokaro/ptah
+          ref: ${{ steps.host.outputs.ref }}
+          path: .host
+      - name: Build the host
+        if: steps.host.outputs.skip != 'true'
+        working-directory: .host
+        run: CGO_ENABLED=0 go build -o "$RUNNER_TEMP/ptah" ./cmd/ptah
+      - name: Start a single-node replica set
+        if: steps.host.outputs.skip != 'true'
+        env:
+          IMAGE: mongo:${{ matrix.line }}
+        run: sh scripts/start-replica-set.sh "$IMAGE" 27019
+      - name: Start a member of a shard's replica set
+        if: steps.host.outputs.skip != 'true'
+        env:
+          IMAGE: mongo:${{ matrix.line }}
+        run: sh scripts/start-shard-member.sh "$IMAGE"
+      - name: Host tests (standalone)
+        if: steps.host.outputs.skip != 'true'
+        env:
+          PTAH_HOST_TEST_BIN: ${{ runner.temp }}/ptah
+          PTAH_HOST_TEST_REF: ${{ steps.host.outputs.ref }}
+          PTAH_MONGODB_TEST_URI: mongodb://root:ptah-ci-root@127.0.0.1:27017/?authSource=admin
+          PTAH_MONGODB_TEST_TOPOLOGY: standalone
+          PTAH_MONGODB_TEST_AUTH: enforced
+        run: sh scripts/run-live-tests.sh -run '^TestHost'
+      # Runs after a failure of the standalone step too, so one run reports
+      # both topologies.
+      - name: Host tests (replica set)
+        if: ${{ !cancelled() && steps.host.outputs.skip != 'true' }}
+        env:
+          PTAH_HOST_TEST_BIN: ${{ runner.temp }}/ptah
+          PTAH_HOST_TEST_REF: ${{ steps.host.outputs.ref }}
+          PTAH_MONGODB_TEST_URI: mongodb://127.0.0.1:27019/?replicaSet=rs0
+          PTAH_MONGODB_TEST_TOPOLOGY: replicaset
+          PTAH_MONGODB_TEST_AUTH: none
+        run: sh scripts/run-live-tests.sh -run '^TestHost'

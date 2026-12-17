@@ -102,16 +102,38 @@ sh scripts/start-shard-member.sh mongo:9.0
 PTAH_MONGODB_TEST_URI='mongodb://root:secret@127.0.0.1:27017/?authSource=admin' \
 PTAH_MONGODB_TEST_SHARD_URI='mongodb://127.0.0.1:27018/?replicaSet=sh0' \
 PTAH_MONGODB_TEST_LINE=9.0 PTAH_MONGODB_TEST_TOPOLOGY=standalone PTAH_MONGODB_TEST_AUTH=enforced \
-  GOWORK=off sh scripts/run-live-tests.sh
+  GOWORK=off sh scripts/run-live-tests.sh -skip '^TestHost'
 ```
 
-For a single-node replica set, start `mongod --replSet rs0 --bind_ip_all`,
-run `rs.initiate` with the address the tests connect to, and add
-`?replicaSet=rs0` to the URI. `scripts/start-shard-member.sh` starts the
-shard member, `mongod --shardsvr --replSet sh0`, in a container named
-`mongodb-shard` on port 27018. `.github/workflows/ci.yml` runs both topologies
-of both lines. `scripts/run-live-tests.sh` needs `jq`, and fails a run in
-which any test skipped.
+For a single-node replica set, `scripts/start-replica-set.sh mongo:9.0 27019`
+starts `mongod --replSet rs0` in a container named `mongodb-rs` on the port
+it is given and initiates the set; the URI is then
+`mongodb://127.0.0.1:27019/?replicaSet=rs0`. `scripts/start-shard-member.sh`
+starts the shard member, `mongod --shardsvr --replSet sh0`, in a container
+named `mongodb-shard` on port 27018. `.github/workflows/ci.yml` runs both
+topologies of both lines. `scripts/run-live-tests.sh` needs `jq`, and fails a
+run in which any test skipped.
+
+The host tests, `TestHost*` in `integration/host_*_e2e_test.go`, drive a
+`ptah` binary as a user does, against the same servers and with the same
+variables. `PTAH_HOST_TEST_BIN` names the binary by its absolute path; a host
+test without it fails. Each test writes a manifest that pins the provider it
+builds. The host has to speak the provider's contract; until a Ptah release
+does, build it from the branch `.github/host-ref` names:
+
+```sh
+git clone --branch "$(grep -v '^#' .github/host-ref)" https://github.com/stokaro/ptah ../ptah-host
+(cd ../ptah-host && GOWORK=off CGO_ENABLED=0 go build -o "$PWD/ptah" ./cmd/ptah)
+PTAH_HOST_TEST_BIN="$PWD/../ptah-host/ptah" \
+PTAH_MONGODB_TEST_URI='mongodb://root:secret@127.0.0.1:27017/?authSource=admin' \
+PTAH_MONGODB_TEST_SHARD_URI='mongodb://127.0.0.1:27018/?replicaSet=sh0' \
+PTAH_MONGODB_TEST_LINE=9.0 PTAH_MONGODB_TEST_TOPOLOGY=standalone PTAH_MONGODB_TEST_AUTH=enforced \
+  GOWORK=off sh scripts/run-live-tests.sh -run '^TestHost'
+```
+
+The host job of `.github/workflows/ci.yml` builds the newest qualifying Ptah
+release, Ptah's master and the `.github/host-ref` branch, and runs the host
+tests on both topologies of both lines.
 
 The integration tests that need no server run with `-run OfflineSubprocess`.
 `PTAH_MONGODB_PROVIDER_BIN` names a prebuilt provider for the integration

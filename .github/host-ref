@@ -1,0 +1,5 @@
+# The host branch the ref legs of ci.yml build until it merges: Ptah's host
+# change for engines without SQL, stokaro/ptah#7568. Remove this file before
+# the pull request leaves draft; .github/workflows/host-ref.yml refuses it
+# anywhere else.
+feat/4205-host-native-engines
