@@ -10,7 +10,9 @@ import (
 	qt "github.com/frankban/quicktest"
 	"go.mongodb.org/mongo-driver/v2/bson"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
+	"ptah.run/provider-sdk/provider"
 
+	"github.com/stokaro/ptah-mongodb-plugin/internal/backend"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/model"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/testcheck"
 )
@@ -149,6 +151,39 @@ func subjects(c *qt.C, schema *protocol.Schema) []string {
 	}
 	slices.Sort(out)
 	return out
+}
+
+// A session and its inspection name the target profile the host negotiated:
+// the engine's features less the two-way ones the host does not list. A host
+// binds a declared value to that profile and compares values of one profile
+// only, and it refuses an inspection whose profile differs from its
+// session's.
+func TestSessionTargetFeaturesLive(t *testing.T) {
+	for _, test := range []struct {
+		name         string
+		hostFeatures []string
+		hcl          bool
+	}{
+		{name: "a host listing errors.reasons", hostFeatures: []string{provider.ErrorReasonsFeature}, hcl: false},
+		{name: "a host listing HCL source", hostFeatures: []string{provider.ErrorReasonsFeature, provider.HCLSourceFeature, provider.HCLNumbersFeature}, hcl: true},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := testcheck.New(t)
+			server := liveServer(c)
+			_, address := server.freshDatabase(c)
+			client := startProviderListing(c, test.hostFeatures)
+			session := openSession(c, client, address)
+
+			schema, err := client.Inspect(c.Context(), &protocol.InspectRequest{SessionId: session.GetId()})
+
+			c.Assert(err, qt.IsNil)
+			negotiated := provider.NegotiatedDescription(backend.Description(), test.hostFeatures).GetEngines()[0].GetFeatures()
+			c.Assert(session.GetFeatures(), qt.DeepEquals, negotiated)
+			c.Assert(schema.GetTargetFeatures(), qt.DeepEquals, negotiated)
+			c.Assert(slices.Contains(session.GetFeatures(), provider.HCLSourceFeature), qt.Equals, test.hcl)
+			c.Assert(session.GetFeatures(), qt.Contains, provider.LocksFeature)
+		})
+	}
 }
 
 // Inspecting a database the server does not hold reports it empty and

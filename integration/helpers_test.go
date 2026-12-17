@@ -207,11 +207,18 @@ func (s server) replicaSet(c *qt.C) bool {
 
 func startProvider(c *qt.C) *providerruntime.Client {
 	c.Helper()
+	return startProviderListing(c, []string{provider.ErrorReasonsFeature})
+}
+
+// startProviderListing starts the provider for a host that lists
+// hostFeatures.
+func startProviderListing(c *qt.C, hostFeatures []string) *providerruntime.Client {
+	c.Helper()
 	binary, digest := providerBinary(c)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	client, err := providerruntime.Start(ctx, providerruntime.Options{
-		Executable: binary, SHA256: digest, ProviderID: backend.ProviderID, HostFeatures: []string{provider.ErrorReasonsFeature},
+		Executable: binary, SHA256: digest, ProviderID: backend.ProviderID, HostFeatures: hostFeatures,
 		RequiredFeatures: []string{provider.InspectFeature},
 	})
 	c.Assert(err, qt.IsNil)

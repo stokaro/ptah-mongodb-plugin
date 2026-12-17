@@ -52,6 +52,7 @@ func (p *Provider) Open(ctx context.Context, request *protocol.OpenRequest) (*pr
 		Database:      target.Database,
 		ServerVersion: conn.Info.Version,
 		Identifiers:   identifierRules(),
+		Features:      targetFeatures(ctx),
 	}
 	// A host that did not list the database context feature refuses a
 	// session that carries one.

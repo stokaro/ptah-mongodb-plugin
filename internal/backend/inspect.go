@@ -5,6 +5,7 @@ import (
 
 	"google.golang.org/grpc/codes"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
+	"ptah.run/provider-sdk/provider"
 	"ptah.run/provider-sdk/runtime"
 
 	"github.com/stokaro/ptah-mongodb-plugin/internal/codec"
@@ -30,7 +31,19 @@ func (p *Provider) Inspect(ctx context.Context, request *protocol.InspectRequest
 	if err != nil {
 		return nil, serverError(ctx, err)
 	}
-	return Schema(snapshot), nil
+	schema := Schema(snapshot)
+	schema.TargetFeatures = targetFeatures(ctx)
+	return schema, nil
+}
+
+// targetFeatures are the engine's features the host negotiated: the features
+// of every session and of every inspection. They bind the values an
+// inspection reports to the session's target as the host binds a decoded
+// declaration to it, and a host compares values of one target profile only:
+// without them an observed value and a declared one cannot meet in one
+// comparison. A host checks that an inspection names its session's features.
+func targetFeatures(ctx context.Context) []string {
+	return provider.NegotiatedDescription(Description(), provider.HostFeatures(ctx)).GetEngines()[0].GetFeatures()
 }
 
 // Schema returns the inspection reply for a snapshot: every record as a
