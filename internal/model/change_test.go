@@ -80,27 +80,53 @@ func TestDecodeChange_FailurePath(t *testing.T) {
 // a capped collection; nothing else the provider plans removes stored
 // data, and nothing changes a privilege.
 func TestChangeSemantics(t *testing.T) {
+	const (
+		strict     = `{"options":{"validator":{"a":{"$exists":true}}}}`
+		constraint = `{"options":{"validator":{"a":{"$exists":true}},"validationLevel":"constraint"}}`
+		tightened  = `{"options":{"validator":{"b":{"$exists":true}},"validationLevel":"constraint"}}`
+		capped     = `{"options":{"capped":true,"size":{"$numberInt":"4096"},"max":{"$numberInt":"10"}}}`
+		smaller    = `{"options":{"capped":true,"size":{"$numberInt":"2048"},"max":{"$numberInt":"10"}}}`
+		larger     = `{"options":{"capped":true,"size":{"$numberInt":"8192"}}}`
+		fewer      = `{"options":{"capped":true,"size":{"$numberInt":"4096"},"max":{"$numberInt":"5"}}}`
+		plain      = `{"spec":{"key":{"a":{"$numberInt":"1"}},"name":"a_1"}}`
+		ttl        = `{"spec":{"key":{"a":{"$numberInt":"1"}},"name":"a_1","expireAfterSeconds":{"$numberInt":"60"}}}`
+		longer     = `{"spec":{"key":{"a":{"$numberInt":"1"}},"name":"a_1","expireAfterSeconds":{"$numberInt":"120"}}}`
+		unique     = `{"spec":{"key":{"a":{"$numberInt":"1"}},"name":"a_1","unique":true}}`
+		hidden     = `{"spec":{"key":{"a":{"$numberInt":"1"}},"name":"a_1","hidden":true}}`
+	)
 	for _, test := range []struct {
 		name          string
 		kind, action  string
-		fields        []string
+		before, after string
 		impact        protocol.ChangeSemantics_Impact
 		replaces, rem bool
 	}{
-		{"creating a collection", model.KindCollection, model.ActionCreate, nil, protocol.ChangeSemantics_ADDITIVE, false, false},
-		{"dropping a collection", model.KindCollection, model.ActionDrop, nil, protocol.ChangeSemantics_DESTRUCTIVE, false, true},
-		{"modifying a collection", model.KindCollection, model.ActionModify, []string{"validator"}, protocol.ChangeSemantics_BEHAVIORAL, false, false},
-		{"resizing a capped collection", model.KindCollection, model.ActionModify, []string{"validator", "size"}, protocol.ChangeSemantics_DESTRUCTIVE, false, true},
-		{"limiting a capped collection", model.KindCollection, model.ActionModify, []string{"max"}, protocol.ChangeSemantics_DESTRUCTIVE, false, true},
-		{"modifying an index", model.KindIndex, model.ActionModify, []string{"max"}, protocol.ChangeSemantics_BEHAVIORAL, false, false},
-		{"dropping a view", model.KindView, model.ActionDrop, nil, protocol.ChangeSemantics_BEHAVIORAL, false, false},
-		{"dropping an index", model.KindIndex, model.ActionDrop, nil, protocol.ChangeSemantics_BEHAVIORAL, false, false},
-		{"replacing an index", model.KindIndex, model.ActionReplace, nil, protocol.ChangeSemantics_BEHAVIORAL, true, false},
+		{"creating a collection", model.KindCollection, model.ActionCreate, "", strict, protocol.ChangeSemantics_ADDITIVE, false, false},
+		{"dropping a collection", model.KindCollection, model.ActionDrop, strict, "", protocol.ChangeSemantics_DESTRUCTIVE, false, true},
+		{"changing a validator", model.KindCollection, model.ActionModify, strict, constraint, protocol.ChangeSemantics_BEHAVIORAL, false, false},
+		{"changing a constrained validator", model.KindCollection, model.ActionModify, constraint, tightened, protocol.ChangeSemantics_DESTRUCTIVE, false, false},
+		{"lowering the constraint level", model.KindCollection, model.ActionModify, constraint, strict, protocol.ChangeSemantics_BEHAVIORAL, false, false},
+		{"shrinking a capped collection", model.KindCollection, model.ActionModify, capped, smaller, protocol.ChangeSemantics_DESTRUCTIVE, false, true},
+		{"lowering a capped document limit", model.KindCollection, model.ActionModify, capped, fewer, protocol.ChangeSemantics_DESTRUCTIVE, false, true},
+		{"limiting an unlimited capped collection", model.KindCollection, model.ActionModify, larger, capped, protocol.ChangeSemantics_DESTRUCTIVE, false, true},
+		{"growing a capped collection", model.KindCollection, model.ActionModify, capped, larger, protocol.ChangeSemantics_BEHAVIORAL, false, false},
+		{"creating an index", model.KindIndex, model.ActionCreate, "", plain, protocol.ChangeSemantics_ADDITIVE, false, false},
+		{"creating a TTL index", model.KindIndex, model.ActionCreate, "", ttl, protocol.ChangeSemantics_DESTRUCTIVE, false, true},
+		{"creating a unique index", model.KindIndex, model.ActionCreate, "", unique, protocol.ChangeSemantics_BEHAVIORAL, false, false},
+		{"adding a TTL to an index", model.KindIndex, model.ActionModify, plain, ttl, protocol.ChangeSemantics_DESTRUCTIVE, false, true},
+		{"shortening a TTL", model.KindIndex, model.ActionModify, longer, ttl, protocol.ChangeSemantics_DESTRUCTIVE, false, true},
+		{"lengthening a TTL", model.KindIndex, model.ActionModify, ttl, longer, protocol.ChangeSemantics_BEHAVIORAL, false, false},
+		{"hiding an index", model.KindIndex, model.ActionModify, plain, hidden, protocol.ChangeSemantics_BEHAVIORAL, false, false},
+		{"dropping a view", model.KindView, model.ActionDrop, `{"options":{"viewOn":"a","pipeline":[]}}`, "", protocol.ChangeSemantics_BEHAVIORAL, false, false},
+		{"dropping an index", model.KindIndex, model.ActionDrop, plain, "", protocol.ChangeSemantics_BEHAVIORAL, false, false},
+		{"replacing an index", model.KindIndex, model.ActionReplace, plain, unique, protocol.ChangeSemantics_BEHAVIORAL, true, false},
+		{"replacing an index with a TTL one", model.KindIndex, model.ActionReplace, unique, ttl, protocol.ChangeSemantics_DESTRUCTIVE, true, true},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := testcheck.New(t)
+			change := model.Change{Action: test.action, Before: optionalEJSON(c, test.before), After: optionalEJSON(c, test.after)}
 
-			semantics := model.Change{Action: test.action, Fields: test.fields}.Semantics(test.kind)
+			semantics := change.Semantics(test.kind)
 
 			c.Assert(semantics.GetImpact(), qt.Equals, test.impact)
 			c.Assert(semantics.GetReplacesOwner(), qt.Equals, test.replaces)
@@ -109,6 +135,16 @@ func TestChangeSemantics(t *testing.T) {
 			c.Assert(semantics.GetReason(), qt.Not(qt.Equals), "")
 		})
 	}
+}
+
+// optionalEJSON parses text, and returns nil for the empty text of an
+// absent operand.
+func optionalEJSON(c *qt.C, text string) bson.Raw {
+	c.Helper()
+	if text == "" {
+		return nil
+	}
+	return ejson(c, text)
 }
 
 // Each object kind has a desired and an observed model and a change model,
@@ -127,6 +163,7 @@ func TestValueModels(t *testing.T) {
 		model.KindView + " DESIRED", model.KindView + " OBSERVED",
 		model.KindIndex + " DESIRED", model.KindIndex + " OBSERVED",
 		model.ChangeCollection + " CHANGE", model.ChangeView + " CHANGE", model.ChangeIndex + " CHANGE",
+		model.KindCollection + " OPERATION", model.KindView + " OPERATION", model.KindIndex + " OPERATION",
 	})
 	models[0].Kind = "changed"
 	c.Assert(model.Model(model.KindCollection, protocol.ValueInput_DESIRED), qt.CmpEquals(protocmp.Transform()), model.ValueModels()[0])

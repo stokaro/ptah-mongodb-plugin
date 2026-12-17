@@ -49,10 +49,14 @@ func records(c *qt.C, objects []object, observed bool) []*protocol.ComparisonRec
 			payload, err = model.Index{Spec: doc}.Payload()
 		}
 		c.Assert(err, qt.IsNil)
+		// The host sends a declared object with no database, and an
+		// observed one localized: its subject names no database, and its
+		// owner names the database it was read in.
 		subject := o.subject()
+		owner := map[bool]model.Subject{true: subject, false: subject.Local()}[observed]
 		out = append(out, &protocol.ComparisonRecord{
-			Subject: subject.Identity(), Kind: subject.Kind,
-			Value: &protocol.NormalizedValue{Value: &protocol.Envelope{Kind: subject.Kind, Payload: payload}, NormalizedOwner: subject.Reference()},
+			Subject: subject.Local().Identity(), Kind: subject.Kind,
+			Value: &protocol.NormalizedValue{Value: &protocol.Envelope{Kind: subject.Kind, Payload: payload, Owner: owner.Reference()}, NormalizedOwner: owner.Reference()},
 		})
 	}
 	return out
@@ -90,7 +94,7 @@ type sides struct {
 func run(c *qt.C, s sides) (*protocol.ComparedModels, error) {
 	c.Helper()
 	request := &protocol.CompareModelsRequest{
-		Engine: model.Engine, ComparisonId: "objects", Kinds: model.ObjectKinds, Exclusions: s.exclusions,
+		Engine: model.Engine, ComparisonId: "objects", Kinds: model.ObjectKinds, Exclusions: s.exclusions, DatabasePath: database,
 		Desired: &protocol.ComparisonState{Representation: protocol.ValueInput_DESIRED, Records: records(c, s.desired, false),
 			Coverage: coverage(protocol.ValueInput_DESIRED, s.desiredKnown)},
 		Current: &protocol.ComparisonState{Representation: protocol.ValueInput_OBSERVED, Records: records(c, s.current, true),
@@ -274,11 +278,26 @@ func TestCompare_HappyPath(t *testing.T) {
 					index("users", "email_1", `{"key":{"email":{"$numberInt":"-1"}},"unique":true}`),
 					index("users", "at_1", `{"key":{"at":{"$numberInt":"1"}},"expireAfterSeconds":{"$numberInt":"120"},"hidden":true}`),
 					index("users", "b_1", `{"key":{"b":{"$numberInt":"1"}},"expireAfterSeconds":{"$numberInt":"0"}}`),
+					index("users", "c_1", `{"key":{"c":{"$numberInt":"1"}}}`),
+					index("users", "d_1", `{"key":{"d":{"$numberInt":"1"}},"unique":true}`),
+					index("users", "e_1", `{"key":{"e":{"$numberInt":"1"}}}`),
+					index("users", "f_1", `{"key":{"f":{"$numberInt":"1"}}}`),
 				},
-				current:      append([]object{index("users", "at_1", ttl60Index), index("users", "b_1", `{"v":{"$numberInt":"2"},"key":{"b":{"$numberInt":"1"}},"name":"b_1"}`)}, usersCurrent...),
+				current: append([]object{
+					index("users", "at_1", ttl60Index),
+					index("users", "b_1", `{"v":{"$numberInt":"2"},"key":{"b":{"$numberInt":"1"}},"name":"b_1"}`),
+					index("users", "c_1", `{"v":{"$numberInt":"2"},"key":{"c":{"$numberInt":"1"}},"name":"c_1","expireAfterSeconds":{"$numberInt":"5"}}`),
+					index("users", "d_1", `{"v":{"$numberInt":"2"},"key":{"d":{"$numberInt":"1"}},"name":"d_1"}`),
+					index("users", "e_1", `{"v":{"$numberInt":"2"},"key":{"e":{"$numberInt":"1"}},"name":"e_1","unique":true}`),
+					index("users", "f_1", `{"v":{"$numberInt":"2"},"key":{"f":{"$numberInt":"1"}},"name":"f_1","prepareUnique":true}`),
+				}, usersCurrent...),
 				desiredKnown: complete, currentKnown: complete,
 			},
-			[]string{"modify index users/at_1 [expireAfterSeconds hidden]", "replace index users/b_1 [expireAfterSeconds]", "replace index users/email_1 [key]"},
+			[]string{
+				"modify index users/at_1 [expireAfterSeconds hidden]", "modify index users/b_1 [expireAfterSeconds]",
+				"replace index users/c_1 [expireAfterSeconds]", "modify index users/d_1 [unique]", "replace index users/e_1 [unique]",
+				"replace index users/email_1 [key]", "modify index users/f_1 [prepareUnique]",
+			},
 		},
 		{
 			"view changes",

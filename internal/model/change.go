@@ -128,48 +128,95 @@ func (c Change) validate(kind string) error {
 	return nil
 }
 
-// Semantics returns what c does to its object, for a host deciding whether
-// to apply it. Dropping a collection removes its documents; dropping a view
-// or an index removes no stored data but changes what queries see or how
-// fast they run; replacing an index rebuilds it under the same name.
-// Changing a capped collection's size or max may remove its oldest
-// documents, so such a modify is destructive whichever way it goes.
+// Semantics returns the change's effect, as the host's migration policy
+// reads it before planning. It is read from the change's operands, not from
+// its field list: creating a TTL index or shortening a TTL, lowering a capped
+// limit, dropping a collection, and changing the validator of a collection
+// whose constraint level the plan has to lower and restore are destructive.
 func (c Change) Semantics(kind string) *protocol.ChangeSemantics {
-	semantics := &protocol.ChangeSemantics{
-		ReplacesOwner: new(false),
-		RemovesState:  new(false),
+	e := c.effect(kind)
+	return &protocol.ChangeSemantics{
+		Impact: e.impact, Reason: e.reason,
+		ReplacesOwner: new(e.replaces),
+		RemovesState:  new(e.removes),
 		Access:        protocol.ChangeSemantics_UNCHANGED,
 		AccessReason:  "a MongoDB " + shortKind(kind) + " grants and revokes no privilege",
 	}
+}
+
+// effect is what a change does: its impact and the reason, whether it
+// removes stored state and whether it replaces its object.
+type effect struct {
+	impact            protocol.ChangeSemantics_Impact
+	reason            string
+	removes, replaces bool
+}
+
+func (c Change) effect(kind string) effect {
+	before, after := operand(c.Before, kind), operand(c.After, kind)
 	switch c.Action {
 	case ActionCreate:
-		semantics.Impact = protocol.ChangeSemantics_ADDITIVE
-		semantics.Reason = "creates the " + shortKind(kind)
+		switch {
+		case kind == KindIndex && hasField(after, "expireAfterSeconds"):
+			return effect{protocol.ChangeSemantics_DESTRUCTIVE, "creates a TTL index, which deletes the documents it expires, existing ones included", true, false}
+		case kind == KindIndex && trueField(after, "unique"):
+			return effect{protocol.ChangeSemantics_BEHAVIORAL, "creates a unique index, which refuses duplicate writes and fails to build on duplicates", false, false}
+		default:
+			return effect{protocol.ChangeSemantics_ADDITIVE, "creates the " + shortKind(kind), false, false}
+		}
 	case ActionDrop:
 		if kind == KindCollection {
-			semantics.Impact = protocol.ChangeSemantics_DESTRUCTIVE
-			semantics.RemovesState = new(true)
-			semantics.Reason = "drops the collection and every document in it"
-		} else {
-			semantics.Impact = protocol.ChangeSemantics_BEHAVIORAL
-			semantics.Reason = "drops the " + shortKind(kind) + "; no stored document is removed"
+			return effect{protocol.ChangeSemantics_DESTRUCTIVE, "drops the collection and every document in it", true, false}
 		}
-	case ActionModify:
-		if kind == KindCollection && (slices.Contains(c.Fields, "size") || slices.Contains(c.Fields, "max")) {
-			semantics.Impact = protocol.ChangeSemantics_DESTRUCTIVE
-			semantics.RemovesState = new(true)
-			semantics.Reason = "changes the capped collection's size or document limit; a lower limit removes the oldest documents"
-		} else {
-			semantics.Impact = protocol.ChangeSemantics_BEHAVIORAL
-			semantics.Reason = "changes the " + shortKind(kind) + " in place"
-		}
+		return effect{protocol.ChangeSemantics_BEHAVIORAL, "drops the " + shortKind(kind) + "; no stored document is removed", false, false}
 	case ActionReplace:
-		semantics.Impact = protocol.ChangeSemantics_BEHAVIORAL
-		semantics.ReplacesOwner = new(true)
-		semantics.Reason = "drops the index and builds it again with the declared specification"
-	default:
-		semantics.Impact = protocol.ChangeSemantics_BEHAVIORAL
-		semantics.Reason = "changes the " + shortKind(kind) + " in place"
+		if shortens(after, before, "expireAfterSeconds") {
+			return effect{protocol.ChangeSemantics_DESTRUCTIVE, "builds the index again with a new or shorter TTL, which deletes documents", true, true}
+		}
+		return effect{protocol.ChangeSemantics_BEHAVIORAL, "drops the index and builds it again with the declared specification", false, true}
 	}
-	return semantics
+	switch {
+	case kind == KindIndex && shortens(after, before, "expireAfterSeconds"):
+		return effect{protocol.ChangeSemantics_DESTRUCTIVE, "a new or shorter TTL deletes documents; restoring it does not bring them back", true, false}
+	case kind == KindCollection && (shortens(after, before, "size") || shortens(after, before, "max")):
+		return effect{protocol.ChangeSemantics_DESTRUCTIVE, "a lower capped limit removes the oldest documents", true, false}
+	case kind == KindCollection && shortens(after, before, "expireAfterSeconds"):
+		return effect{protocol.ChangeSemantics_DESTRUCTIVE, "a new or shorter expiry deletes documents", true, false}
+	case kind == KindCollection && ConstraintGap(before, after):
+		return effect{protocol.ChangeSemantics_DESTRUCTIVE, "the validator of a collection at the constraint level changes only after the level is " +
+			"lowered to strict; enforcement is weaker until the plan restores it", false, false}
+	}
+	return effect{protocol.ChangeSemantics_BEHAVIORAL, "changes the " + shortKind(kind) + " in place", false, false}
+}
+
+// operand returns what a change operand holds of its object: a collection's
+// or a view's options, an index's specification.
+func operand(payload bson.Raw, kind string) bson.Raw {
+	key := "options"
+	if kind == KindIndex {
+		key = "spec"
+	}
+	v, ok := lookup(payload, key)
+	if !ok || v.Type != bson.TypeEmbeddedDocument {
+		return nil
+	}
+	return v.Document()
+}
+
+// ConstraintGap reports whether changing a collection from the before
+// options to the after options passes through strict: both are at the
+// constraint level, and the validator differs, which MongoDB 9.0 refuses to
+// change while the level is constraint.
+func ConstraintGap(before, after bson.Raw) bool {
+	return stringField(before, "validationLevel") == ValidationConstraint && stringField(after, "validationLevel") == ValidationConstraint &&
+		!SameDocument(validatorOf(before), validatorOf(after))
+}
+
+// validatorOf returns a collection's validator, the empty document when it
+// has none.
+func validatorOf(options bson.Raw) bson.Raw {
+	if v, ok := lookup(options, "validator"); ok && v.Type == bson.TypeEmbeddedDocument {
+		return v.Document()
+	}
+	return emptyDocument
 }

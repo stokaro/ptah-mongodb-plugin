@@ -31,7 +31,7 @@ var generatedIndexFields = []string{"v", "ns", "background", "textIndexVersion",
 // falseIsAbsent are the boolean options whose false value MongoDB treats as
 // not set; listIndexes drops unique: false and keeps sparse: false, and both
 // mean the same index.
-var falseIsAbsent = []string{"unique", "sparse", "hidden"}
+var falseIsAbsent = []string{"unique", "sparse", "hidden", "prepareUnique"}
 
 // Payload returns the provider payload of i.
 func (i Index) Payload() ([]byte, error) {
@@ -295,6 +295,12 @@ func (i Index) Project(inherited bson.Raw) IndexProjection {
 	}
 	projection.Doc = sortedDocument(fields)
 	return projection
+}
+
+// Flag reports whether a boolean option of the specification is true.
+func (i Index) Flag(key string) bool {
+	v, ok := lookup(i.Spec, key)
+	return ok && v.Type == bson.TypeBoolean && v.Boolean()
 }
 
 // IntegerOption returns the integer value of an option the specification

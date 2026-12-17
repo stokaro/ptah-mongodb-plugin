@@ -3,6 +3,7 @@ package compare
 import (
 	"slices"
 
+	"google.golang.org/protobuf/proto"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 	"ptah.run/provider-sdk/provider"
 )
@@ -20,9 +21,10 @@ func known(state protocol.ModelKnowledge_State) bool {
 // what it knows outside its regions, and the sources intersect: the answer
 // is known only when every source knows it. A kind without coverage is
 // unknown.
-func knowledge(coverage *protocol.ComparisonCoverage, kind string, subject *protocol.ComparisonIdentity) *protocol.ModelKnowledge {
+func knowledge(coverage *protocol.ComparisonCoverage, kind string, subject *protocol.ComparisonIdentity, database string) *protocol.ModelKnowledge {
+	subject = bound(subject, database)
 	for _, record := range coverage.GetSubjects() {
-		if record.GetKind() == kind && provider.CompareIdentities(record.GetSubject(), subject) == 0 {
+		if record.GetKind() == kind && provider.CompareIdentities(bound(record.GetSubject(), database), subject) == 0 {
 			return record.GetKnowledge()
 		}
 	}
@@ -78,4 +80,16 @@ func regionContains(scope *protocol.ComparisonNamespace, kind string, subject *p
 		}
 	}
 	return score + len(prefix), true
+}
+
+// bound returns identity in the database a comparison binds its local
+// objects to: a declared object, and an observed one the host localized,
+// name no database, and stand in the comparison's.
+func bound(identity *protocol.ComparisonIdentity, database string) *protocol.ComparisonIdentity {
+	if identity.GetDatabase() != nil || database == "" {
+		return identity
+	}
+	identity = proto.CloneOf(identity)
+	identity.Database = &protocol.ComparisonPart{Source: database, Normalized: database}
+	return identity
 }

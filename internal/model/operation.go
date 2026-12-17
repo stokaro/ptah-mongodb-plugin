@@ -1,0 +1,447 @@
+package model
+
+import (
+	"bytes"
+	"fmt"
+	"math"
+	"slices"
+
+	"go.mongodb.org/mongo-driver/v2/bson"
+	protocol "ptah.run/provider-sdk/protocol/experimental"
+
+	"github.com/stokaro/ptah-mongodb-plugin/internal/codec"
+)
+
+// Op names one typed operation. The vocabulary is closed: every operation
+// maps to one fixed MongoDB command, and a payload cannot carry a command of
+// its own.
+type Op string
+
+// The operations, by the kind of object they act on.
+const (
+	OpCreateCollection Op = "createCollection"
+	OpDropCollection   Op = "dropCollection"
+	OpModifyCollection Op = "modifyCollection"
+	OpCreateIndex      Op = "createIndex"
+	OpDropIndex        Op = "dropIndex"
+	OpModifyIndex      Op = "modifyIndex"
+	OpCreateView       Op = "createView"
+	OpModifyView       Op = "modifyView"
+	OpDropView         Op = "dropView"
+)
+
+// opKinds is the object kind each operation acts on.
+var opKinds = map[Op]string{
+	OpCreateCollection: KindCollection, OpDropCollection: KindCollection, OpModifyCollection: KindCollection,
+	OpCreateIndex: KindIndex, OpDropIndex: KindIndex, OpModifyIndex: KindIndex,
+	OpCreateView: KindView, OpModifyView: KindView, OpDropView: KindView,
+}
+
+// Kind returns the object kind the operation acts on, or "" for an unknown
+// operation.
+func (o Op) Kind() string { return opKinds[o] }
+
+// collectionSettings are the fields a collMod of a collection may set.
+var collectionSettings = []string{
+	"validator", "validationLevel", "validationAction", "prepareConstraintValidationLevel", "changeStreamPreAndPostImages",
+	"cappedSize", "cappedMax",
+}
+
+// indexSettings are the fields a collMod of an index may set.
+var indexSettings = []string{"expireAfterSeconds", "hidden", "prepareUnique", "unique"}
+
+// ServerLine is the release line an operation that needs 9.0 names: the
+// constraint validation level and the errorAndLog action. MongoDB 8.0.40
+// refuses both values (BadValue) and the prepareConstraintValidationLevel
+// field (IDLUnknownField); 9.0.9 accepts them.
+const ServerLine = "9.0"
+
+// Operation is one typed operation on one object, with the preconditions
+// Execute checks before it dispatches the operation's command.
+type Operation struct {
+	Op Op
+	// Collection names the collection or the view the operation acts on.
+	Collection string
+	// Index names the index of an index operation.
+	Index string
+	// Body is what the command takes: a createCollection options document, a
+	// createIndexes specification, the fields a collMod sets, or a view's
+	// {viewOn, pipeline, collation}. Drops have none.
+	Body bson.Raw
+	// Was holds, for a modify operation, the observed value of each field
+	// Body sets that was set: the evidence its effect is classified from.
+	Was bson.Raw
+	// Gap marks the collMod that lowers the constraint validation level to
+	// strict as one stage of a plan that restores it, so that the validator
+	// can change. Enforcement is weaker until the last stage.
+	Gap bool
+	// Expect is what the target must still be when the operation runs.
+	Expect Expectation
+}
+
+// Expectation is an operation's precondition. Execute checks it before it
+// dispatches the operation and refuses the operation when it no longer holds.
+type Expectation struct {
+	// UUID is the collection's UUID when the plan was made. The command
+	// carries it as collectionUUID, so the server checks it atomically.
+	UUID []byte
+	// Fresh says that an earlier operation of the same plan creates the
+	// collection, so no UUID was known when the plan was made. Execute reads
+	// the UUID before it dispatches and requires a collection.
+	Fresh bool
+	// View is the {viewOn, pipeline} a view must have before it is changed
+	// or dropped. A view has no UUID, so Execute reads it first.
+	View bson.Raw
+	// Key is the key pattern the named index must have before it is changed
+	// or dropped.
+	Key bson.Raw
+	// Server is the release line the server and its feature compatibility
+	// version must reach, or empty.
+	Server string
+}
+
+// Payload encodes the operation.
+func (o Operation) Payload() ([]byte, error) {
+	d := bson.D{{Key: "op", Value: string(o.Op)}, {Key: "collection", Value: o.Collection}}
+	if o.Index != "" {
+		d = append(d, bson.E{Key: "index", Value: o.Index})
+	}
+	if o.Body != nil {
+		d = append(d, bson.E{Key: "body", Value: o.Body})
+	}
+	if o.Was != nil {
+		d = append(d, bson.E{Key: "was", Value: o.Was})
+	}
+	if o.Gap {
+		d = append(d, bson.E{Key: "gap", Value: true})
+	}
+	expect := bson.D{}
+	if o.Expect.UUID != nil {
+		expect = append(expect, bson.E{Key: "uuid", Value: bson.Binary{Subtype: bson.TypeBinaryUUID, Data: o.Expect.UUID}})
+	}
+	if o.Expect.Fresh {
+		expect = append(expect, bson.E{Key: "fresh", Value: true})
+	}
+	if o.Expect.View != nil {
+		expect = append(expect, bson.E{Key: "view", Value: o.Expect.View})
+	}
+	if o.Expect.Key != nil {
+		expect = append(expect, bson.E{Key: "key", Value: o.Expect.Key})
+	}
+	if o.Expect.Server != "" {
+		expect = append(expect, bson.E{Key: "server", Value: o.Expect.Server})
+	}
+	if len(expect) != 0 {
+		d = append(d, bson.E{Key: "expect", Value: expect})
+	}
+	return codec.EncodePayload(d)
+}
+
+// DecodeOperation reads an operation payload of kind and validates it.
+func DecodeOperation(kind string, payload []byte) (Operation, error) {
+	doc, err := codec.DecodePayload(payload)
+	if err != nil {
+		return Operation{}, fmt.Errorf("%w: %w", ErrPayload, err)
+	}
+	if err := onlyKeys(doc, "op", "collection", "index", "body", "was", "gap", "expect"); err != nil {
+		return Operation{}, err
+	}
+	var o Operation
+	op, ok := lookup(doc, "op")
+	if !ok || op.Type != bson.TypeString || Op(op.StringValue()).Kind() != kind {
+		return Operation{}, fmt.Errorf("%w: an operation names one of the %s operations", ErrPayload, shortKind(kind))
+	}
+	o.Op = Op(op.StringValue())
+	if o.Collection, err = optionalString(doc, "collection"); err != nil {
+		return Operation{}, err
+	}
+	if o.Index, err = optionalString(doc, "index"); err != nil {
+		return Operation{}, err
+	}
+	for key, target := range map[string]*bson.Raw{"body": &o.Body, "was": &o.Was} {
+		if v, ok := lookup(doc, key); ok {
+			if *target, ok = v.DocumentOK(); !ok {
+				return Operation{}, fmt.Errorf("%w: %s is a document", ErrPayload, key)
+			}
+		}
+	}
+	if gap, ok := lookup(doc, "gap"); ok {
+		if gap.Type != bson.TypeBoolean || !gap.Boolean() {
+			return Operation{}, fmt.Errorf("%w: gap is true or absent", ErrPayload)
+		}
+		o.Gap = true
+	}
+	if expect, ok := lookup(doc, "expect"); ok {
+		expectDoc, isDoc := expect.DocumentOK()
+		if !isDoc {
+			return Operation{}, fmt.Errorf("%w: expect is a document", ErrPayload)
+		}
+		if o.Expect, err = decodeExpectation(expectDoc); err != nil {
+			return Operation{}, err
+		}
+	}
+	return o, o.Validate()
+}
+
+func optionalString(doc bson.Raw, key string) (string, error) {
+	v, ok := lookup(doc, key)
+	if !ok {
+		return "", nil
+	}
+	if v.Type != bson.TypeString {
+		return "", fmt.Errorf("%w: %s is a string", ErrPayload, key)
+	}
+	return v.StringValue(), nil
+}
+
+func decodeExpectation(doc bson.Raw) (Expectation, error) {
+	if err := onlyKeys(doc, "uuid", "fresh", "view", "key", "server"); err != nil {
+		return Expectation{}, err
+	}
+	var e Expectation
+	if uuid, ok := lookup(doc, "uuid"); ok {
+		subtype, data, isBinary := uuid.BinaryOK()
+		if !isBinary || subtype != bson.TypeBinaryUUID || len(data) != 16 {
+			return Expectation{}, fmt.Errorf("%w: expect.uuid is a UUID", ErrPayload)
+		}
+		e.UUID = slices.Clone(data)
+	}
+	if fresh, ok := lookup(doc, "fresh"); ok {
+		if fresh.Type != bson.TypeBoolean || !fresh.Boolean() {
+			return Expectation{}, fmt.Errorf("%w: expect.fresh is true or absent", ErrPayload)
+		}
+		e.Fresh = true
+	}
+	for key, target := range map[string]*bson.Raw{"view": &e.View, "key": &e.Key} {
+		if v, ok := lookup(doc, key); ok {
+			if *target, ok = v.DocumentOK(); !ok {
+				return Expectation{}, fmt.Errorf("%w: expect.%s is a document", ErrPayload, key)
+			}
+		}
+	}
+	if server, ok := lookup(doc, "server"); ok {
+		if server.Type != bson.TypeString || server.StringValue() != ServerLine {
+			return Expectation{}, fmt.Errorf("%w: expect.server names release line %s", ErrPayload, ServerLine)
+		}
+		e.Server = ServerLine
+	}
+	return e, nil
+}
+
+// Validate refuses an operation that names a protected namespace or the _id
+// index, misses its target or its precondition, or whose body its command
+// would not take.
+func (o Operation) Validate() error {
+	if err := ValidateCollectionName(o.Collection); err != nil {
+		return err
+	}
+	if ProtectedCollection(o.Collection) {
+		return fmt.Errorf("%w: collection %q is managed by MongoDB, not by a schema", ErrDeclaration, o.Collection)
+	}
+	if (o.Op.Kind() == KindIndex) != (o.Index != "") {
+		return fmt.Errorf("%w: an index operation, and only one, names its index", ErrPayload)
+	}
+	if o.Index != "" {
+		if err := ValidateIndexName(o.Index); err != nil {
+			return err
+		}
+	}
+	if o.Index == IDIndexName && o.Op != OpCreateIndex {
+		return fmt.Errorf("%w: the %s index belongs to its collection; it is never dropped or changed", ErrDeclaration, IDIndexName)
+	}
+	if err := o.validateExpectation(); err != nil {
+		return err
+	}
+	return o.validateBody()
+}
+
+func (o Operation) validateExpectation() error {
+	e := o.Expect
+	if e.UUID != nil && e.Fresh {
+		return fmt.Errorf("%w: a precondition names a UUID or a collection the plan creates, not both", ErrPayload)
+	}
+	existing := slices.Contains([]Op{OpDropCollection, OpModifyCollection, OpCreateIndex, OpDropIndex, OpModifyIndex}, o.Op)
+	if existing != (e.UUID != nil || e.Fresh) {
+		return fmt.Errorf("%w: an operation on an existing collection, and only one, expects its UUID", ErrPayload)
+	}
+	if (o.Op == OpModifyView || o.Op == OpDropView) != (e.View != nil) {
+		return fmt.Errorf("%w: a change or drop of a view, and only one, expects the view's definition", ErrPayload)
+	}
+	if (o.Op == OpModifyIndex || o.Op == OpDropIndex) != (e.Key != nil) {
+		return fmt.Errorf("%w: a change or drop of an index, and only one, expects the index's key pattern", ErrPayload)
+	}
+	return nil
+}
+
+func (o Operation) validateBody() error {
+	if o.Gap && o.Op != OpModifyCollection {
+		return fmt.Errorf("%w: only a collection modification lowers the validation level", ErrPayload)
+	}
+	switch o.Op {
+	case OpDropCollection, OpDropIndex, OpDropView:
+		if o.Body != nil || o.Was != nil {
+			return fmt.Errorf("%w: a drop carries no body", ErrPayload)
+		}
+	case OpCreateCollection:
+		return (Collection{Options: o.Body}).ValidateDeclaration()
+	case OpCreateIndex:
+		return validateIndexCreation(o.Body, o.Index)
+	case OpCreateView, OpModifyView:
+		return validateViewBody(o.Op, o.Body)
+	case OpModifyCollection:
+		return validateSettings(o.Body, collectionSettings)
+	case OpModifyIndex:
+		return validateIndexModification(o.Body)
+	}
+	return nil
+}
+
+func validateIndexCreation(spec bson.Raw, name string) error {
+	if named, ok := lookup(spec, "name"); !ok || named.Type != bson.TypeString {
+		return fmt.Errorf("%w: an index specification names its index", ErrPayload)
+	}
+	if len((Index{Spec: spec}).Key()) <= len(emptyDocument) {
+		return fmt.Errorf("%w: an index has a nonempty key pattern", ErrDeclaration)
+	}
+	return (Index{Spec: spec}).ValidateDeclaration(name)
+}
+
+func validateViewBody(op Op, body bson.Raw) error {
+	view := View{Options: body}
+	if err := view.validateShape(); err != nil {
+		return err
+	}
+	if _, collated := lookup(body, "collation"); collated && op == OpModifyView {
+		return fmt.Errorf("%w: a view's collation cannot change in place", ErrDeclaration)
+	}
+	return view.ValidateDeclaration()
+}
+
+func validateIndexModification(body bson.Raw) error {
+	if err := validateSettings(body, indexSettings); err != nil {
+		return err
+	}
+	if unique, ok := lookup(body, "unique"); ok && (unique.Type != bson.TypeBoolean || !unique.Boolean()) {
+		return fmt.Errorf("%w: collMod converts an index to unique and never back", ErrDeclaration)
+	}
+	return nil
+}
+
+func validateSettings(body bson.Raw, allowed []string) error {
+	if len(body) <= len(emptyDocument) {
+		return fmt.Errorf("%w: a modification sets a field", ErrPayload)
+	}
+	for _, f := range elements(body) {
+		if !slices.Contains(allowed, f.key) {
+			return fmt.Errorf("%w: %q is not a field the modification sets", ErrPayload, f.key)
+		}
+	}
+	return nil
+}
+
+// Semantics returns the operation's effect, as the host reads it to classify
+// a plan. Creating or shortening a TTL, lowering a capped limit and dropping
+// a collection can delete documents, and the constraint gap weakens
+// enforcement while the plan runs: those are destructive.
+func (o Operation) Semantics() *protocol.OperationSemantics {
+	impact, reason := o.impact()
+	return &protocol.OperationSemantics{Impact: impact, Reason: reason, Access: protocol.ChangeSemantics_UNCHANGED,
+		AccessReason: "MongoDB collection, index and view metadata grants no privileges"}
+}
+
+func (o Operation) impact() (protocol.ChangeSemantics_Impact, string) {
+	switch o.Op {
+	case OpCreateCollection, OpCreateView:
+		return protocol.ChangeSemantics_ADDITIVE, "creates a namespace that does not exist"
+	case OpDropCollection:
+		return protocol.ChangeSemantics_DESTRUCTIVE, "drops the collection and every document in it; recreating it does not restore them"
+	case OpDropView:
+		return protocol.ChangeSemantics_BEHAVIORAL, "readers of the view lose it; a view holds no documents"
+	case OpModifyView:
+		return protocol.ChangeSemantics_BEHAVIORAL, "readers of the view see other documents"
+	case OpDropIndex:
+		return protocol.ChangeSemantics_BEHAVIORAL, "queries lose the index, and its uniqueness or expiry stops"
+	case OpCreateIndex:
+		switch {
+		case hasField(o.Body, "expireAfterSeconds"):
+			return protocol.ChangeSemantics_DESTRUCTIVE, "a TTL index deletes the documents it expires, existing ones included"
+		case trueField(o.Body, "unique"):
+			return protocol.ChangeSemantics_BEHAVIORAL, "a unique index refuses duplicate writes, and its build fails on duplicates"
+		default:
+			return protocol.ChangeSemantics_ADDITIVE, "builds an index; the build uses disk and competes with the workload"
+		}
+	case OpModifyIndex:
+		if shortens(o.Body, o.Was, "expireAfterSeconds") {
+			return protocol.ChangeSemantics_DESTRUCTIVE, "a new or shorter TTL deletes documents; restoring it does not bring them back"
+		}
+		return protocol.ChangeSemantics_BEHAVIORAL, "changes how the index serves queries or refuses writes"
+	default:
+		return o.collectionImpact()
+	}
+}
+
+func (o Operation) collectionImpact() (protocol.ChangeSemantics_Impact, string) {
+	switch {
+	case o.Gap:
+		return protocol.ChangeSemantics_DESTRUCTIVE, "lowers the constraint validation level to strict until a later step restores it; " +
+			"meanwhile bypassDocumentValidation writes are accepted, and restoring fails if one leaves a document invalid"
+	case shortens(o.Body, o.Was, "cappedSize", "size") || shortens(o.Body, o.Was, "cappedMax", "max"):
+		return protocol.ChangeSemantics_DESTRUCTIVE, "a lower capped limit removes the oldest documents"
+	case hasField(o.Body, "validationLevel") && stringField(o.Body, "validationLevel") == ValidationConstraint:
+		return protocol.ChangeSemantics_BEHAVIORAL, "scans every document and fails when one violates the validator; then every write is validated"
+	case hasField(o.Body, "prepareConstraintValidationLevel"):
+		return protocol.ChangeSemantics_BEHAVIORAL, "preparing for the constraint level refuses bypassDocumentValidation and validator changes"
+	case hasField(o.Body, "validator") || hasField(o.Body, "validationLevel") || hasField(o.Body, "validationAction"):
+		return protocol.ChangeSemantics_BEHAVIORAL, "a validation change can refuse writes the collection accepts today"
+	case hasField(o.Body, "changeStreamPreAndPostImages"):
+		return protocol.ChangeSemantics_BEHAVIORAL, "changes what change streams report; recorded images use storage"
+	default:
+		return protocol.ChangeSemantics_ADDITIVE, "raises a capped limit; every document stays"
+	}
+}
+
+// shortens reports whether body sets key lower than was holds it under
+// wasKey, or sets it where was holds nothing: a new limit is a limit lowered
+// from none.
+func shortens(body, was bson.Raw, key string, wasKey ...string) bool {
+	set, ok := lookup(body, key)
+	if !ok {
+		return false
+	}
+	before := key
+	if len(wasKey) != 0 {
+		before = wasKey[0]
+	}
+	previous, had := lookup(was, before)
+	if !had {
+		return true
+	}
+	newValue, ok1 := numericValue(set)
+	oldValue, ok2 := numericValue(previous)
+	if key == "cappedMax" && newValue <= 0 {
+		// collMod cappedMax <= 0 removes the limit.
+		return false
+	}
+	return !ok1 || !ok2 || newValue < oldValue || math.IsNaN(newValue)
+}
+
+func hasField(doc bson.Raw, key string) bool {
+	_, ok := lookup(doc, key)
+	return ok
+}
+
+func trueField(doc bson.Raw, key string) bool {
+	v, ok := lookup(doc, key)
+	return ok && v.Type == bson.TypeBoolean && v.Boolean()
+}
+
+func stringField(doc bson.Raw, key string) string {
+	v, ok := lookup(doc, key)
+	if !ok || v.Type != bson.TypeString {
+		return ""
+	}
+	return v.StringValue()
+}
+
+// SameDocument reports whether two documents hold the same bytes.
+func SameDocument(a, b bson.Raw) bool { return bytes.Equal(a, b) }

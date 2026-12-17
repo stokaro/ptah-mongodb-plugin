@@ -23,8 +23,10 @@ var cappedModifiable = append(slices.Clone(collectionModifiable), "size", "max")
 var viewModifiable = []string{"viewOn", "pipeline"}
 
 // indexModifiable are the index options collMod changes in place on an
-// index that keeps its key pattern.
-var indexModifiable = []string{"expireAfterSeconds", "hidden"}
+// index that keeps its key pattern: expireAfterSeconds, which it sets on an
+// index without one too, hidden, and unique, which it turns on through
+// prepareUnique and never off.
+var indexModifiable = []string{"expireAfterSeconds", "hidden", "unique", "prepareUnique"}
 
 func (r *comparison) comparePair(subject model.Subject, desired, current entry) {
 	switch subject.Kind {
@@ -97,19 +99,20 @@ func (r *comparison) compareIndexes(subject model.Subject, desired, current mode
 	case slices.Equal(fields, []string{"collation"}) && r.collationDefaultsOnly(desiredProjection, current):
 		r.undecide(subject, "the collations differ only in fields the declaration leaves to the locale's defaults ("+
 			strings.Join(desiredProjection.CollationDefaulted, ", ")+"); declare them explicitly")
-	case len(withoutAll(fields, indexModifiable)) == 0 && ttlKept(desired, current):
+	case len(withoutAll(fields, indexModifiable)) == 0 && inPlace(desired, current):
 		r.plan(subject, model.Change{Action: model.ActionModify, Before: currentEntry.payload, After: desiredEntry.payload, Fields: fields})
 	default:
 		r.plan(subject, model.Change{Action: model.ActionReplace, Before: currentEntry.payload, After: desiredEntry.payload, Fields: fields})
 	}
 }
 
-// ttlKept reports whether both indexes expire documents or neither does:
-// collMod changes expireAfterSeconds and does not remove it.
-func ttlKept(desired, current model.Index) bool {
+// inPlace reports whether collMod can turn the current index into the
+// desired one: it sets expireAfterSeconds and does not remove it, and it
+// makes an index unique and never the reverse.
+func inPlace(desired, current model.Index) bool {
 	_, declared := desired.IntegerOption("expireAfterSeconds")
 	_, observed := current.IntegerOption("expireAfterSeconds")
-	return declared == observed
+	return (declared || !observed) && (desired.Flag("unique") || !current.Flag("unique"))
 }
 
 // collationDefaultsOnly reports whether the projected collations differ
@@ -166,7 +169,7 @@ func (r *comparison) timeSeriesCollection(subject model.Subject) bool {
 }
 
 func (r *comparison) compareDesiredOnly(subject model.Subject, desired entry) {
-	state := knowledge(r.current.coverage, subject.Kind, subject.Identity())
+	state := knowledge(r.current.coverage, subject.Kind, subject.Identity(), r.database)
 	if !known(state.GetState()) {
 		r.undecide(subject, "the server was not inspected for it: "+state.GetReason())
 		return
@@ -247,7 +250,7 @@ func (r *comparison) indexCreatable(subject model.Subject) (creation, string) {
 }
 
 func (r *comparison) compareCurrentOnly(subject model.Subject, current entry) {
-	if !known(knowledge(r.desired.coverage, subject.Kind, subject.Identity()).GetState()) {
+	if !known(knowledge(r.desired.coverage, subject.Kind, subject.Identity(), r.database).GetState()) {
 		return
 	}
 	switch subject.Kind {

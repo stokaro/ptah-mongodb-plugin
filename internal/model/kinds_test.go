@@ -43,6 +43,16 @@ func TestParseReference_HappyPath(t *testing.T) {
 			model.Subject{Kind: model.KindIndex, Database: "app", Collection: "orders.v2", Name: "a.b_1"},
 		},
 		{
+			"a declared collection, which names no database",
+			&protocol.Reference{Engine: "mongodb", Kind: model.KindCollection, Name: "users"},
+			model.Subject{Kind: model.KindCollection, Name: "users"},
+		},
+		{
+			"a declared index",
+			&protocol.Reference{Engine: "mongodb", Kind: model.KindIndex, Path: []string{"users"}, Name: "email_1"},
+			model.Subject{Kind: model.KindIndex, Collection: "users", Name: "email_1"},
+		},
+		{
 			"the _id index",
 			&protocol.Reference{Engine: "mongodb", Kind: model.KindIndex, Database: "app", Path: []string{"users"}, Name: "_id_"},
 			model.Subject{Kind: model.KindIndex, Database: "app", Collection: "users", Name: "_id_"},
@@ -73,7 +83,6 @@ func TestParseReference_FailurePath(t *testing.T) {
 		{"an index without its collection", &protocol.Reference{Engine: "mongodb", Kind: model.KindIndex, Database: "app", Name: "a_1"}},
 		{"an index with two path parts", &protocol.Reference{Engine: "mongodb", Kind: model.KindIndex, Database: "app", Path: []string{"a", "b"}, Name: "a_1"}},
 		{"another kind", &protocol.Reference{Engine: "mongodb", Kind: "table", Database: "app", Name: "users"}},
-		{"no database", &protocol.Reference{Engine: "mongodb", Kind: model.KindCollection, Name: "users"}},
 		{"a database name with a dot", &protocol.Reference{Engine: "mongodb", Kind: model.KindCollection, Database: "a.b", Name: "users"}},
 		{"a database name with a space", &protocol.Reference{Engine: "mongodb", Kind: model.KindCollection, Database: "a b", Name: "users"}},
 		{"a database name too long", &protocol.Reference{Engine: "mongodb", Kind: model.KindCollection, Database: strings.Repeat("d", 64), Name: "users"}},

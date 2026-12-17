@@ -76,6 +76,9 @@ func (v View) validateShape() error {
 
 // ValidateDeclaration refuses a declared view MongoDB would refuse.
 func (v View) ValidateDeclaration() error {
+	if _, err := ViewDependencies(v.Options); err != nil {
+		return err
+	}
 	if collation, ok := lookup(v.Options, "collation"); ok {
 		return validateCollation(collation.Document())
 	}

@@ -81,17 +81,39 @@ func (s Subject) Identity() *protocol.ComparisonIdentity {
 	return identity
 }
 
+// Local returns the subject without its database: the identity a declared
+// object has, and the one an observed object has once its database is
+// checked against the session's.
+func (s Subject) Local() Subject {
+	s.Database = ""
+	return s
+}
+
+// Namespace returns the collection or view name the subject lives in: its own
+// name, or an index's collection.
+func (s Subject) Namespace() string {
+	if s.Kind == KindIndex {
+		return s.Collection
+	}
+	return s.Name
+}
+
 // String renders s for a diagnostic. The rendering is for people only and is
 // never parsed: a name may contain the separator.
 func (s Subject) String() string {
+	var text string
 	switch s.Kind {
 	case KindIndex:
-		return fmt.Sprintf("index %q on collection %q in database %q", s.Name, s.Collection, s.Database)
+		text = fmt.Sprintf("index %q on collection %q", s.Name, s.Collection)
 	case KindView:
-		return fmt.Sprintf("view %q in database %q", s.Name, s.Database)
+		text = fmt.Sprintf("view %q", s.Name)
 	default:
-		return fmt.Sprintf("collection %q in database %q", s.Name, s.Database)
+		text = fmt.Sprintf("collection %q", s.Name)
 	}
+	if s.Database != "" {
+		text += fmt.Sprintf(" in database %q", s.Database)
+	}
+	return text
 }
 
 func exactPart(value string) *protocol.ComparisonPart {
@@ -101,10 +123,26 @@ func exactPart(value string) *protocol.ComparisonPart {
 	return &protocol.ComparisonPart{Source: value, Normalized: value}
 }
 
+// ParseIdentity reads a comparison identity as ParseReference reads a
+// reference, from the normalized spelling of each part, and refuses a parent
+// and a signature, which no MongoDB object has.
+func ParseIdentity(identity *protocol.ComparisonIdentity) (Subject, error) {
+	if identity.GetParent() != nil || len(identity.GetSignature()) != 0 {
+		return Subject{}, fmt.Errorf("%w: a MongoDB object has no parent or signature", ErrReference)
+	}
+	ref := &protocol.Reference{Engine: Engine, Kind: identity.GetKind(), Database: identity.GetDatabase().GetNormalized(),
+		Catalog: identity.GetCatalog().GetNormalized(), Schema: identity.GetSchema().GetNormalized(), Name: identity.GetName().GetNormalized()}
+	for _, part := range identity.GetPath() {
+		ref.Path = append(ref.Path, part.GetNormalized())
+	}
+	return ParseReference(ref)
+}
+
 // ParseReference reads ref as the identity of an object of the provider's
 // own kinds, refusing a reference of another engine, a catalog or schema
 // part, an overload, a path other than an index's collection, and a name
-// MongoDB would refuse.
+// MongoDB would refuse. An empty database is a local reference: a declared
+// object names no database, and binds to the one a session selects.
 func ParseReference(ref *protocol.Reference) (Subject, error) {
 	if ref.GetEngine() != Engine {
 		return Subject{}, fmt.Errorf("%w: the reference names another engine than %s", ErrReference, Engine)
@@ -113,8 +151,10 @@ func ParseReference(ref *protocol.Reference) (Subject, error) {
 		return Subject{}, fmt.Errorf("%w: MongoDB has no catalogs, schemas or overloads", ErrReference)
 	}
 	subject := Subject{Kind: ref.GetKind(), Database: ref.GetDatabase(), Name: ref.GetName()}
-	if err := ValidateDatabaseName(subject.Database); err != nil {
-		return Subject{}, err
+	if subject.Database != "" {
+		if err := ValidateDatabaseName(subject.Database); err != nil {
+			return Subject{}, err
+		}
 	}
 	switch subject.Kind {
 	case KindCollection, KindView:

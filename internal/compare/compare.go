@@ -50,15 +50,16 @@ type Comparer struct {
 // outcome is a complete reply whose undecided entries say what it could not
 // decide.
 func (c Comparer) Compare(request *protocol.CompareModelsRequest) (*protocol.ComparedModels, error) {
-	desired, err := readSide(request.GetDesired(), model.Desired)
+	database := request.GetDatabasePath()
+	desired, err := readSide(request.GetDesired(), model.Desired, database)
 	if err != nil {
 		return nil, err
 	}
-	current, err := readSide(request.GetCurrent(), model.Observed)
+	current, err := readSide(request.GetCurrent(), model.Observed, database)
 	if err != nil {
 		return nil, err
 	}
-	run := &comparison{kinds: request.GetKinds(), desired: desired, current: current, exclusions: request.GetExclusions()}
+	run := &comparison{kinds: request.GetKinds(), desired: desired, current: current, exclusions: request.GetExclusions(), database: database}
 	run.compare()
 	result := &protocol.ComparedModels{Complete: true, Desired: proto.CloneOf(request.GetDesired()), Undecided: run.undecided}
 	for i, planned := range run.changes {
@@ -71,12 +72,19 @@ func (c Comparer) Compare(request *protocol.CompareModelsRequest) (*protocol.Com
 	return result, nil
 }
 
-func readSide(state *protocol.ComparisonState, from model.Side) (side, error) {
+func readSide(state *protocol.ComparisonState, from model.Side, database string) (side, error) {
 	result := side{objects: make(map[model.Subject]entry, len(state.GetRecords())), coverage: state.GetCoverage()}
 	for _, record := range state.GetRecords() {
 		subject, err := subjectOf(record.GetSubject())
 		if err != nil {
 			return side{}, err
+		}
+		if err := bindDatabase(subject, record.GetValue().GetValue().GetOwner().GetDatabase(), database); err != nil {
+			return side{}, err
+		}
+		subject = subject.Local()
+		if _, repeated := result.objects[subject]; repeated {
+			return side{}, fmt.Errorf("%w: %s is recorded twice", ErrRecord, subject)
 		}
 		if record.GetKind() != subject.Kind || record.GetValue().GetValue().GetKind() != subject.Kind {
 			return side{}, fmt.Errorf("%w: %s: the record's value is not of the subject's kind", ErrRecord, subject)
@@ -91,18 +99,23 @@ func readSide(state *protocol.ComparisonState, from model.Side) (side, error) {
 	return result, nil
 }
 
+// bindDatabase refuses a record that names another database than the one
+// compared. A declared object names none and binds to it; an observed one
+// names the database it was read in, in its subject or only in its owner
+// once the host localized the subject.
+func bindDatabase(subject model.Subject, owner, database string) error {
+	for _, named := range []string{subject.Database, owner} {
+		if named != "" && database != "" && named != database {
+			return fmt.Errorf("%w: %s was read in another database than the one compared", ErrRecord, subject.Local())
+		}
+	}
+	return nil
+}
+
 // subjectOf reads a comparison identity as a subject, by the normalized
 // spelling of each part.
 func subjectOf(identity *protocol.ComparisonIdentity) (model.Subject, error) {
-	ref := &protocol.Reference{Engine: model.Engine, Kind: identity.GetKind(), Database: identity.GetDatabase().GetNormalized(),
-		Catalog: identity.GetCatalog().GetNormalized(), Schema: identity.GetSchema().GetNormalized(), Name: identity.GetName().GetNormalized()}
-	for _, part := range identity.GetPath() {
-		ref.Path = append(ref.Path, part.GetNormalized())
-	}
-	if identity.GetParent() != nil || len(identity.GetSignature()) != 0 {
-		return model.Subject{}, fmt.Errorf("%w: a MongoDB object has no parent or signature", ErrRecord)
-	}
-	subject, err := model.ParseReference(ref)
+	subject, err := model.ParseIdentity(identity)
 	if err != nil {
 		return model.Subject{}, fmt.Errorf("%w: %w", ErrRecord, err)
 	}
@@ -125,6 +138,8 @@ type comparison struct {
 	dropped map[model.Subject]bool
 	// exclusions name objects the comparison leaves alone on both sides.
 	exclusions []*protocol.ComparisonExclusion
+	// database is the request's database path, which local objects bind to.
+	database string
 }
 
 // excluded reports whether an exclusion names subject: its kind and its

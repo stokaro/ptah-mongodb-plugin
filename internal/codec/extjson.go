@@ -148,8 +148,8 @@ func (s *scanner) value(top *frame, token json.Token) error {
 		return s.delimiter(top, value)
 	case json.Number:
 		if !bareNumberAllowed(top) {
-			return fmt.Errorf("%w: the number %s names no BSON type; write it as {\"$numberInt\": ...}, {\"$numberLong\": ...}, "+
-				"{\"$numberDouble\": ...} or {\"$numberDecimal\": ...}", ErrNotCanonical, value)
+			return fmt.Errorf("%w: a bare number names no BSON type; write it as {\"$numberInt\": ...}, {\"$numberLong\": ...}, "+
+				"{\"$numberDouble\": ...} or {\"$numberDecimal\": ...}", ErrNotCanonical)
 		}
 	case string:
 		if top.object && top.key == "$binary" {
