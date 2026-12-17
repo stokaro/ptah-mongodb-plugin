@@ -16,7 +16,7 @@ set -eu
 mode=check
 case "${1-}" in
 "") ;;
---write-baseline) mode=write ;;
+--write-baseline) mode="write" ;;
 *)
 	echo "usage: $0 [--write-baseline]" >&2
 	exit 2
