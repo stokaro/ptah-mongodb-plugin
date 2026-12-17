@@ -105,11 +105,13 @@ command takes.
 | `size` | number, 1 to 999999999999999 | the size of a capped collection, in bytes |
 | `max` | number, 1 to 2147483647 | the most documents a capped collection keeps |
 | `expire_after_seconds` | number, 0 to 2147483647 | `expireAfterSeconds` of a clustered or time-series collection |
-| `change_stream_pre_and_post_images` | boolean | `changeStreamPreAndPostImages: {enabled: ...}` |
+| `change_stream_pre_and_post_images` | boolean | whether change streams can read each change's pre- and post-images |
 | `storage_engine` | Extended JSON document | `storageEngine` |
 | `index_option_defaults` | Extended JSON document | `indexOptionDefaults` |
 
-`size` or `max` without `capped = true` is refused. `constraint` and
+`size` or `max` without `capped = true` is refused.
+`change_stream_pre_and_post_images` sets `changeStreamPreAndPostImages` to
+`{enabled: <value>}`. `constraint` and
 `errorAndLog` exist on MongoDB 9.0 only; a plan that sets either checks the
 server's version and feature compatibility version before it sends anything.
 `validation_level = "constraint"` with `validation_action = "warn"` is
