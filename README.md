@@ -26,10 +26,19 @@ docs.ptah.run with Ptah's own pages:
 
 | Page | Answers |
 | --- | --- |
+| [Get started with the MongoDB provider](docs/getting-started.md) | the refusal without the provider and its setup link, installing and checking the provider, a first schema apply |
+| [Adopt an existing MongoDB database](docs/adopt-an-existing-database.md) | the inventory with `ptah schema inspect`, export to HCL, managing a subset, a rename |
+| [Write a first MongoDB migration](docs/first-migration.md) | a generated `mongodb.json` file, an authored document operation, hashing and running the directory |
+| [Change a field with expand, backfill and contract](docs/expand-backfill-contract.md) | schema changes against document changes, a validator rollout, a converging bounded backfill |
+| [Change MongoDB indexes safely](docs/index-changes.md) | a unique index on duplicates, TTL deletion, a key change, hiding and dropping an index |
+| [Recover a stopped MongoDB migration](docs/recover-a-stopped-migration.md) | an `UNKNOWN` unit, its checkpoint, `ptah migrations repair`, the history and transactions |
 | [Using the MongoDB provider with Ptah](docs/usage.md) | installing the provider, the address and `authSource`, sessions and reads, privileges by workflow, the lock and the history collections, recovering a stale lock or a unit with an unknown outcome |
 | [Declaring MongoDB objects](docs/declarations.md) | the `mongodb_collection`, `mongodb_index` and `mongodb_view` blocks, canonical Extended JSON documents, index keys, the target database, export |
 | [Migrations on MongoDB](docs/migrations.md) | planned operations and their effects, the `mongodb.json` file, document operations, outcomes, backfills, down migrations, the history document |
 | [What the MongoDB provider refuses](docs/limitations.md) | the disposition of each feature area, the changes MongoDB refuses and those the provider does not plan, the servers it does not change, support by release line |
+
+The guides are runnable: `TestHostGuides` follows each of them against a live
+server in CI, as [Build and test](#build-and-test) describes.
 
 ### Recovery
 
@@ -147,6 +156,26 @@ release, Ptah's master and the `.github/host-ref` branch, and runs the host
 tests on both topologies of both lines. `.github/host-ref` stays while the
 host pull request from that branch is open; `.github/workflows/host-ref.yml`
 fails once none is, and the file has to go.
+
+`TestHostGuides` in `integration/host_guides_e2e_test.go` runs the guides in
+`docs/` the same way. It reads the blocks a page marks with a
+`<!-- guide: ... -->` comment, saves each file, runs each command under `sh`
+with `ptah` first on `PATH` and `MONGODB_URL` naming a fresh database, and
+checks the output the page shows; `internal/guide` documents the markers. Each
+guide starts with no provider installed, so its install step runs
+`ptah providers install mongodb`. The host has to carry the official catalog
+entry for `mongodb`. Three variables choose what the step installs and how a
+`mongosh` step runs:
+
+| Variable | Value |
+| --- | --- |
+| `PTAH_GUIDE_TEST_INSTALL_VERSION` | the release to install; alone, the step downloads it from GitHub |
+| `PTAH_GUIDE_TEST_INSTALL_BASE` | a mirror of GitHub's release download layout holding that version, passed as `--download-base-url` |
+| `PTAH_GUIDE_TEST_MONGOSH` | the command that runs `mongosh`, such as `docker run --rm --network host --entrypoint mongosh mongo:9.0`; a guide with a `mongosh` step fails without it |
+
+Without the first two, the test packs the provider it builds as a release of
+version `0.0.0-guide` and serves it itself, so the guides run before any
+release exists.
 
 The integration tests that need no server run with `-run OfflineSubprocess`.
 `PTAH_MONGODB_PROVIDER_BIN` names a prebuilt provider for the integration

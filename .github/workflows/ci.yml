@@ -220,6 +220,8 @@ jobs:
       GOWORK: 'off'
       PTAH_MONGODB_TEST_LINE: ${{ matrix.line }}
       PTAH_MONGODB_TEST_SHARD_URI: mongodb://127.0.0.1:27018/?replicaSet=sh0
+      # The guides run mongosh steps against the server the test names.
+      PTAH_GUIDE_TEST_MONGOSH: docker run --rm --network host --entrypoint mongosh mongo:${{ matrix.line }}
     services:
       mongodb:
         image: mongo:${{ matrix.line }}
