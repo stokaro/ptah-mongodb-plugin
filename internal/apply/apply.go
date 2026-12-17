@@ -262,6 +262,10 @@ var refusalReasons = map[int32]string{
 	85:  "an index with the same key pattern exists under another name",
 	86:  "an index of that name exists with another specification",
 	166: "the namespace is a view",
+	// A unique index built over documents that share its key (8.0.40,
+	// 9.0.9). In a replacement the drop before it applied, so the
+	// collection has no index of the name until the plan runs again.
+	11000: "documents share the index's key, so it is not built; resolve them and plan again",
 	359: "documents share a key; the index stays prepared and refuses new duplicates until they are resolved",
 	361: "the collection was dropped or replaced since the plan read it (CollectionUUIDMismatch); plan again",
 	// The 9.0 constraint level refuses a collection with a document its

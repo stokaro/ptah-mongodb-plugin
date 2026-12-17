@@ -80,6 +80,10 @@ type Operation struct {
 	// strict as one stage of a plan that restores it, so that the validator
 	// can change. Enforcement is weaker until the last stage.
 	Gap bool
+	// Rebuild marks the dropIndex of a replacement, whose next step creates
+	// the index again under its name: the collection has neither index
+	// until the build ends.
+	Rebuild bool
 	// Expect is what the target must still be when the operation runs.
 	Expect Expectation
 }
@@ -151,6 +155,9 @@ func (o Operation) Payload() ([]byte, error) {
 	if o.Gap {
 		d = append(d, bson.E{Key: "gap", Value: true})
 	}
+	if o.Rebuild {
+		d = append(d, bson.E{Key: "rebuild", Value: true})
+	}
 	expect := bson.D{}
 	if o.Expect.UUID != nil {
 		expect = append(expect, bson.E{Key: "uuid", Value: bson.Binary{Subtype: bson.TypeBinaryUUID, Data: o.Expect.UUID}})
@@ -179,7 +186,7 @@ func DecodeOperation(kind string, payload []byte) (Operation, error) {
 	if err != nil {
 		return Operation{}, fmt.Errorf("%w: %w", ErrPayload, err)
 	}
-	if err := onlyKeys(doc, "op", "collection", "to", "index", "body", "was", "gap", "expect"); err != nil {
+	if err := onlyKeys(doc, "op", "collection", "to", "index", "body", "was", "gap", "rebuild", "expect"); err != nil {
 		return Operation{}, err
 	}
 	var o Operation
@@ -209,6 +216,12 @@ func DecodeOperation(kind string, payload []byte) (Operation, error) {
 			return Operation{}, fmt.Errorf("%w: gap is true or absent", ErrPayload)
 		}
 		o.Gap = true
+	}
+	if rebuild, ok := lookup(doc, "rebuild"); ok {
+		if rebuild.Type != bson.TypeBoolean || !rebuild.Boolean() {
+			return Operation{}, fmt.Errorf("%w: rebuild is true or absent", ErrPayload)
+		}
+		o.Rebuild = true
 	}
 	if expect, ok := lookup(doc, "expect"); ok {
 		expectDoc, isDoc := expect.DocumentOK()
@@ -344,6 +357,9 @@ func (o Operation) validateBody() error {
 	if o.Gap && o.Op != OpModifyCollection {
 		return fmt.Errorf("%w: only a collection modification lowers the validation level", ErrPayload)
 	}
+	if o.Rebuild && o.Op != OpDropIndex {
+		return fmt.Errorf("%w: only an index drop is the first step of a rebuild", ErrPayload)
+	}
 	switch o.Op {
 	case OpDropCollection, OpDropIndex, OpDropView, OpRenameCollection:
 		if o.Body != nil || o.Was != nil {
@@ -449,6 +465,9 @@ func (o Operation) impact() (protocol.ChangeSemantics_Impact, string) {
 	case OpRenameCollection:
 		return protocol.ChangeSemantics_BEHAVIORAL, "renames the collection in its database; a reader or writer of the old name finds no collection"
 	case OpDropIndex:
+		if o.Rebuild {
+			return o.rebuildImpact()
+		}
 		switch {
 		case trueField(o.Expect.Index, "unique"):
 			return protocol.ChangeSemantics_DESTRUCTIVE, "drops a unique index: the server stops refusing documents that share its key, " +
@@ -474,6 +493,21 @@ func (o Operation) impact() (protocol.ChangeSemantics_Impact, string) {
 	default:
 		return o.collectionImpact()
 	}
+}
+
+// rebuildImpact rates the drop that starts a replacement. The next step
+// builds the index again, so what the drop removes lapses only until the
+// build ends: a unique index's guarantee, which a duplicate written meanwhile
+// makes the build fail on, and a TTL index's expiry.
+func (o Operation) rebuildImpact() (protocol.ChangeSemantics_Impact, string) {
+	switch {
+	case trueField(o.Expect.Index, "unique"):
+		return protocol.ChangeSemantics_DESTRUCTIVE, "drops a unique index to build it again: until the build ends the server accepts " +
+			"documents that share its key, and a build over them fails"
+	case hasField(o.Expect.Index, "expireAfterSeconds"):
+		return protocol.ChangeSemantics_DESTRUCTIVE, "drops a TTL index to build it again: documents do not expire until the build ends"
+	}
+	return protocol.ChangeSemantics_BEHAVIORAL, "drops the index to build it again: queries have neither index until the build ends"
 }
 
 func (o Operation) collectionImpact() (protocol.ChangeSemantics_Impact, string) {

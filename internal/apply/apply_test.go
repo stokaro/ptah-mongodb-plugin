@@ -372,6 +372,14 @@ func TestExecute_FailurePath(t *testing.T) {
 				`the database is not in the state the plan or the migration was made for`,
 		},
 		{
+			name:       "a unique index built over documents that share its key",
+			server:     server{identity: mongo90, namespaces: held, answers: []answer{{err: &connect.RefusedError{Code: 11000, Name: "DuplicateKey"}}}},
+			operations: []model.Operation{createEmail(model.Expectation{UUID: uuid})},
+			outcome:    protocol.Execution_NOT_APPLIED, sent: 1,
+			reason: `createIndex of index "email_1" on collection "users": the server refused the command (DuplicateKey, 11000): ` +
+				`documents share the index's key, so it is not built; resolve them and plan again`,
+		},
+		{
 			name:       "a collection that cannot be read",
 			server:     server{identity: mongo90, readErr: connect.ErrUnavailable},
 			operations: []model.Operation{createEmail(model.Expectation{})},

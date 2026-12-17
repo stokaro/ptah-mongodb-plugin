@@ -87,10 +87,11 @@ The plan orders the operations by their dependencies:
 - A collection declared with `renamed_from` is renamed first and keeps its
   documents, indexes and UUID; its other changes follow under the new name.
 - An index whose key pattern or another fixed option changes is replaced:
-  dropped, then created again, so for a moment the collection has neither, and
-  the replacement carries the effect of the drop. An index rename is a drop
-  and a create. On one collection, an index is dropped before another of the
-  same key pattern is created, because the server refuses two that differ only
+  dropped, then created again, so for a moment the collection has neither.
+  When documents share a unique index's new key, the build is refused and the
+  outcome is `PARTIAL`, with no index of that name until they are resolved.
+  An index rename is a drop and a create. An index is dropped before another
+  of its key pattern is created, since the server refuses two that differ only
   by name.
 - A unique conversion is two steps, `prepareUnique` and then `unique`. When
   documents share a key, the second step fails; the index stays prepared and
@@ -183,7 +184,7 @@ payload. The same plan gives the same bytes every time:
   "provider": "github.com/stokaro/ptah-mongodb-plugin",
   "units": [
     {"op":"native","kind":"ptah.run/mongodb/collection","schemaVersion":{"$numberLong":"1"},"owner":{"engine":"mongodb","kind":"ptah.run/mongodb/collection","name":"users"},"definitionSha256":"43e00bd6ac376fb17a9daa8058517b6314f3091296f7561423f4feb14b3bf94d","payload":{"op":"createCollection","collection":"users","body":{"validator":{"email":{"$type":"string"}}}}},
-    {"op":"native","kind":"ptah.run/mongodb/index","schemaVersion":{"$numberLong":"1"},"owner":{"engine":"mongodb","path":["users"],"kind":"ptah.run/mongodb/index","name":"email_1"},"definitionSha256":"df63ad39c378e560c1b0abbdd52092f3a3ccce30a8d898cd0cf6275ac30fbfa6","payload":{"op":"createIndex","collection":"users","index":"email_1","body":{"key":{"email":{"$numberInt":"1"}},"name":"email_1","unique":true}}}
+    {"op":"native","kind":"ptah.run/mongodb/index","schemaVersion":{"$numberLong":"1"},"owner":{"engine":"mongodb","path":["users"],"kind":"ptah.run/mongodb/index","name":"email_1"},"definitionSha256":"1397c6ec335ba964eeb722561ac62a8851fd0d6b69e2505d713486dffa127484","payload":{"op":"createIndex","collection":"users","index":"email_1","body":{"key":{"email":{"$numberInt":"1"}},"name":"email_1","unique":true}}}
   ]
 }
 ```

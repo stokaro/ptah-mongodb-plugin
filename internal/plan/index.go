@@ -45,7 +45,9 @@ func (r *run) indexOperations(c *change) ([]model.Operation, *refusal, error) {
 			return nil, nil, err
 		}
 		operation, err := create()
-		return []model.Operation{drop(before), operation}, nil, err
+		first := drop(before)
+		first.Rebuild = true
+		return []model.Operation{first, operation}, nil, err
 	default:
 		before, err := model.DecodeIndex(c.value.Before)
 		if err != nil {

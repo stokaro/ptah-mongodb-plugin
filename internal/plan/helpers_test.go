@@ -177,6 +177,9 @@ func steps(c *qt.C, result *protocol.PlannedFeatures) []string {
 				c.Assert(err, qt.IsNil)
 				line += " " + string(text)
 			}
+			if operation.Rebuild {
+				line += " rebuild"
+			}
 			if expect := expectation(operation); expect != "" {
 				line += " [" + expect + "]"
 			}

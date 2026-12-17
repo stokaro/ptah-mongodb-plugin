@@ -6,6 +6,7 @@ import (
 	qt "github.com/frankban/quicktest"
 	"go.mongodb.org/mongo-driver/v2/bson"
 
+	"github.com/stokaro/ptah-mongodb-plugin/internal/codec"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/model"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/testcheck"
 )
@@ -26,6 +27,9 @@ func TestDecodeOperation_HappyPath(t *testing.T) {
 		{name: "an index dropped by its specification alone", kind: model.KindIndex, row: operationRow{
 			op: model.OpDropIndex, collection: "users", index: "a_1", spec: `{"key":{"a":{"$numberInt":"1"}},"name":"a_1","unique":true}`,
 		}},
+		{name: "the drop that starts a replacement", kind: model.KindIndex, row: operationRow{
+			op: model.OpDropIndex, collection: "users", index: "a_1", rebuild: true, uuid: true, spec: `{"key":{"a":{"$numberInt":"1"}},"name":"a_1"}`,
+		}},
 		{name: "a rename with the UUID and options it expects", kind: model.KindCollection, row: operationRow{
 			op: model.OpRenameCollection, collection: "users", to: "people", uuid: true, options: `{}`,
 		}},
@@ -40,6 +44,65 @@ func TestDecodeOperation_HappyPath(t *testing.T) {
 
 			c.Assert(err, qt.IsNil)
 			c.Assert(got, qt.DeepEquals, want)
+		})
+	}
+}
+
+// A rebuild flag that is not true is refused when the payload is read, as
+// a gap flag is.
+func TestDecodeOperation_FailurePath(t *testing.T) {
+	for _, test := range []struct {
+		name, payload, want string
+	}{
+		{"a false rebuild", `{"op":"dropIndex","collection":"users","index":"a_1","rebuild":false,"expect":{"index":{"key":{"a":{"$numberInt":"1"}}}}}`,
+			`.*rebuild is true or absent`},
+		{"a rebuild that is not a boolean", `{"op":"dropIndex","collection":"users","index":"a_1","rebuild":"yes","expect":{"index":{"key":{"a":{"$numberInt":"1"}}}}}`,
+			`.*rebuild is true or absent`},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := testcheck.New(t)
+			var doc bson.D
+			c.Assert(bson.Unmarshal(ejson(c, test.payload), &doc), qt.IsNil)
+			payload, err := codec.EncodePayload(doc)
+			c.Assert(err, qt.IsNil)
+
+			got, err := model.DecodeOperation(model.KindIndex, payload)
+
+			c.Assert(err, qt.ErrorMatches, test.want)
+			c.Assert(got, qt.DeepEquals, model.Operation{})
+		})
+	}
+}
+
+// The drop that starts a replacement is rated by what lapses until the
+// build ends: a plain index leaves queries without it, a unique index stops
+// refusing duplicates, and a TTL index stops expiring documents. A drop of
+// its own is rated by what it removes for good.
+func TestOperationSemantics_IndexDrop(t *testing.T) {
+	plain, unique := `{"key":{"a":{"$numberInt":"1"}},"name":"a_1"}`, `{"key":{"a":{"$numberInt":"1"}},"name":"a_1","unique":true}`
+	ttl := `{"key":{"a":{"$numberInt":"1"}},"name":"a_1","expireAfterSeconds":{"$numberInt":"60"}}`
+	for _, test := range []struct {
+		name    string
+		rebuild bool
+		spec    string
+		want    string
+	}{
+		{"a plain index rebuilt", true, plain, "BEHAVIORAL drops the index to build it again: queries have neither index until the build ends"},
+		{"a unique index rebuilt", true, unique, "DESTRUCTIVE drops a unique index to build it again: until the build ends the server accepts " +
+			"documents that share its key, and a build over them fails"},
+		{"a TTL index rebuilt", true, ttl, "DESTRUCTIVE drops a TTL index to build it again: documents do not expire until the build ends"},
+		{"a plain index dropped", false, plain, "BEHAVIORAL queries lose the index; no stored document is removed"},
+		{"a unique index dropped", false, unique, "DESTRUCTIVE drops a unique index: the server stops refusing documents that share its key, " +
+			"and once one is written the index cannot be built again"},
+		{"a TTL index dropped", false, ttl, "DESTRUCTIVE drops a TTL index: documents stop expiring, so data the retention removes is kept"},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := testcheck.New(t)
+			operation := operationRow{op: model.OpDropIndex, collection: "users", index: "a_1", rebuild: test.rebuild, uuid: true, spec: test.spec}.build(c)
+
+			semantics := operation.Semantics()
+
+			c.Assert(semantics.GetImpact().String()+" "+semantics.GetReason(), qt.Equals, test.want)
 		})
 	}
 }
@@ -66,7 +129,7 @@ type operationRow struct {
 	op                           model.Op
 	collection, index, body, was string
 	to                           string
-	uuid, gap                    bool
+	uuid, gap, rebuild           bool
 	options, view, spec          string
 	want                         string
 }
@@ -79,7 +142,7 @@ func (r operationRow) build(c *qt.C) model.Operation {
 		}
 		return ejson(c, text)
 	}
-	o := model.Operation{Op: r.op, Collection: r.collection, To: r.to, Index: r.index, Body: document(r.body), Was: document(r.was), Gap: r.gap,
+	o := model.Operation{Op: r.op, Collection: r.collection, To: r.to, Index: r.index, Body: document(r.body), Was: document(r.was), Gap: r.gap, Rebuild: r.rebuild,
 		Expect: model.Expectation{Options: document(r.options), View: document(r.view), Index: document(r.spec)}}
 	if r.uuid {
 		o.Expect.UUID = collectionUUID
@@ -155,6 +218,10 @@ func TestOperationValidate_FailurePath(t *testing.T) {
 			want: `.*cappedSize is a positive integer`},
 		{name: "a gap on a created collection", op: model.OpCreateCollection, collection: "users", body: `{}`, gap: true,
 			want: `.*only a collection modification lowers the validation level`},
+		{name: "a rebuild that starts with a creation", op: model.OpCreateIndex, collection: "users", index: "a_1", body: aKey, rebuild: true, uuid: true,
+			want: `.*only an index drop is the first step of a rebuild`},
+		{name: "a rebuild of a collection", op: model.OpDropCollection, collection: "users", rebuild: true, uuid: true,
+			want: `.*only an index drop is the first step of a rebuild`},
 	} {
 		t.Run(test.name, func(t *testing.T) {
 			c := testcheck.New(t)

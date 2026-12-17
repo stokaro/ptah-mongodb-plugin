@@ -214,7 +214,7 @@ func TestPlan_HappyPath(t *testing.T) {
 			desired: []object{collection("users", `{}`), index("users", "email_1", `{"key": {"email": {"$numberInt": "-1"}}, "name": "email_1"}`)},
 			current: []object{collection("users", `{}`), index("users", "email_1", emailIndex)},
 			steps: []string{
-				`0.0 dropIndex users.email_1 BEHAVIORAL [uuid index]`,
+				`0.0 dropIndex users.email_1 BEHAVIORAL rebuild [uuid index]`,
 				`0.1 createIndex users.email_1 ADDITIVE {"key":{"email":-1},"name":"email_1"} [uuid]`,
 			},
 			edges:    []string{"0.0 dropIndex -> 0.1 createIndex"},
@@ -228,11 +228,26 @@ func TestPlan_HappyPath(t *testing.T) {
 				index("users", "email_1", `{"key": {"email": {"$numberInt": "-1"}}, "name": "email_1", "unique": true}`)},
 			current: []object{collection("users", `{}`), index("users", "email_1", `{"key": {"email": {"$numberInt": "1"}}, "name": "email_1", "unique": true}`)},
 			steps: []string{
-				`0.0 dropIndex users.email_1 DESTRUCTIVE [uuid index]`,
+				`0.0 dropIndex users.email_1 DESTRUCTIVE rebuild [uuid index]`,
 				`0.1 createIndex users.email_1 BEHAVIORAL {"key":{"email":-1},"name":"email_1","unique":true} [uuid]`,
 			},
 			edges:    []string{"0.0 dropIndex -> 0.1 createIndex"},
 			receipts: []string{"users.email_1: drop the index, then create it again (0.0 dropIndex, 0.1 createIndex)"},
+		},
+		{
+			// Documents do not expire until the build ends, so the drop is
+			// destructive, and so is the creation of a TTL index.
+			name: "a TTL index whose key changes, dropped and created again",
+			desired: []object{collection("users", `{}`),
+				index("users", "seen_1", `{"key": {"seen": {"$numberInt": "-1"}}, "name": "seen_1", "expireAfterSeconds": {"$numberInt": "60"}}`)},
+			current: []object{collection("users", `{}`),
+				index("users", "seen_1", `{"key": {"seen": {"$numberInt": "1"}}, "name": "seen_1", "expireAfterSeconds": {"$numberInt": "60"}}`)},
+			steps: []string{
+				`0.0 dropIndex users.seen_1 DESTRUCTIVE rebuild [uuid index]`,
+				`0.1 createIndex users.seen_1 DESTRUCTIVE {"key":{"seen":-1},"name":"seen_1","expireAfterSeconds":60} [uuid]`,
+			},
+			edges:    []string{"0.0 dropIndex -> 0.1 createIndex"},
+			receipts: []string{"users.seen_1: drop the index, then create it again (0.0 dropIndex, 0.1 createIndex)"},
 		},
 		{
 			name:    "a renamed index: the old one goes first, since the server refuses two of one key",

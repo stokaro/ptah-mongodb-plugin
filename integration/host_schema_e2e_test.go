@@ -143,8 +143,8 @@ func TestHostSchemaApply(t *testing.T) {
 	c.Assert(plan.steps(), qt.DeepEquals, []string{
 		"collection sessions safe: creates a namespace that does not exist",
 		"collection users safe: creates a namespace that does not exist",
-		`index [database=""; namespace=["sessions"]] expires_1 destructive: a TTL index deletes the documents it expires, existing ones included`,
-		`index [database=""; namespace=["users"]] email_1 warning: a unique index refuses duplicate writes, and its build fails on duplicates`,
+		`index [namespace=["sessions"]] expires_1 destructive: a TTL index deletes the documents it expires, existing ones included`,
+		`index [namespace=["users"]] email_1 warning: a unique index refuses duplicate writes, and its build fails on duplicates`,
 		"view adults safe: creates a namespace that does not exist",
 	})
 	c.Assert(server.namespaces(c, database), qt.HasLen, 0)
@@ -206,6 +206,47 @@ func TestHostSchemaDestructiveChange(t *testing.T) {
 	c.Assert(approved.code, qt.Equals, 0)
 	c.Assert(approved.stdout, qt.Contains, "Schema apply completed successfully.")
 	c.Assert(server.indexSpecs(c, database, "sessions"), qt.DeepEquals, hostSessionsIndexes)
+}
+
+// An index whose key pattern changes is replaced through ptah: the provider
+// plans the drop and the creation, ordered, and the drop of a unique index
+// lifts its guarantee until the build ends, so the plan is destructive. An
+// operator who does not approve it changes nothing; an approval rebuilds
+// the index under its name, and the documents stay.
+func TestHostSchemaIndexReplacement(t *testing.T) {
+	c := testcheck.New(t)
+	server := liveServer(c)
+	database, address := server.freshDatabase(c)
+	h := newCLI(c)
+	h.write(c, "schema.hcl", hostSchema)
+	h.write(c, "rekeyed.hcl", strings.Replace(hostSchema, "    path = \"email\"\n    kind = \"ascending\"\n  }\n",
+		"    path = \"email\"\n    kind = \"ascending\"\n  }\n  key {\n    path = \"tenant\"\n    kind = \"ascending\"\n  }\n", 1))
+	h.applySchema(c, address, "schema.hcl")
+	server.insert(c, database, "users", `[{"_id":"a","email":"a@example.com","tenant":"x"},{"_id":"b","email":"b@example.com","tenant":"x"}]`)
+	rekeyed := []string{hostUsersIndexes[0], `{"v":{"$numberInt":"2"},"key":{"email":{"$numberInt":"1"},"tenant":{"$numberInt":"1"}},"name":"email_1","unique":true}`}
+	apply := append([]string{"schema", "apply", "--db-url", address, "--schema-file", h.path("rekeyed.hcl"), "--tx-mode", "none"}, h.provider()...)
+
+	declined := h.runWithInput(c, "no\n", apply...)
+
+	c.Assert(declined.code, qt.Equals, 0)
+	c.Assert(declined.stdout, qt.Contains, "Plan rating: destructive")
+	c.Assert(declined.stdout, qt.Contains, "drops a unique index to build it again: until the build ends the server accepts "+
+		"documents that share its key, and a build over them fails (destructive)")
+	c.Assert(declined.stdout, qt.Contains, "a unique index refuses duplicate writes, and its build fails on duplicates (warning)")
+	c.Assert(declined.stdout, qt.Contains, "Schema apply canceled.")
+	c.Assert(server.indexSpecs(c, database, "users"), qt.DeepEquals, hostUsersIndexes)
+
+	approved := h.run(c, append(apply, "--auto-approve")...)
+
+	c.Assert(approved.code, qt.Equals, 0)
+	c.Assert(approved.stdout, qt.Contains, "Schema apply completed successfully.")
+	c.Assert(server.indexSpecs(c, database, "users"), qt.DeepEquals, rekeyed)
+	c.Assert(server.count(c, database, "users", bson.D{}), qt.Equals, int64(2))
+
+	replanned := h.run(c, append([]string{"schema", "apply", "--db-url", address, "--schema-file", h.path("rekeyed.hcl"), "--tx-mode", "none", "--dry-run"}, h.provider()...)...)
+
+	c.Assert(replanned.code, qt.Equals, 0)
+	c.Assert(replanned.stdout, qt.Contains, synced)
 }
 
 // A saved plan carries the UUID of each collection it changes. Applied after

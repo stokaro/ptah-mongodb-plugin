@@ -66,8 +66,9 @@ var operationDefinitions = map[string]map[string]string{
 			"validationAction, prepareConstraintValidationLevel, changeStreamPreAndPostImages, cappedSize, cappedMax and expireAfterSeconds",
 	},
 	KindIndex: {
-		"op":   "createIndex, dropIndex or modifyIndex",
-		"body": "createIndex: the specification with its name; modifyIndex: the collMod index fields it sets, among expireAfterSeconds, hidden, prepareUnique and unique",
+		"op":      "createIndex, dropIndex or modifyIndex",
+		"body":    "createIndex: the specification with its name; modifyIndex: the collMod index fields it sets, among expireAfterSeconds, hidden, prepareUnique and unique",
+		"rebuild": "true on the dropIndex that starts a replacement, whose next step creates the index again under its name",
 	},
 	KindView: {
 		"op":   "createView, modifyView or dropView",
