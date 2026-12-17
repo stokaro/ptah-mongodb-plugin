@@ -90,11 +90,12 @@ var (
 			`documents do not satisfy the validator; the collection stays at the strict level, prepared, with the validator the plan set, until they are corrected`,
 	}
 	invalidLeft = map[string]string{
-		"8.0": `{"validator":{"$jsonSchema":{"required":["a"]}},"validationLevel":"strict","validationAction":"error"}`,
+		// 8.0.40 lists the options the collection was created with.
+		"8.0": `{"validator":{"$jsonSchema":{"required":["a"]}},"validationLevel":"strict"}`,
 		"9.0": `{"validator":{"$jsonSchema":{"required":["a"],"properties":{"a":{"bsonType":"int"}}}},"validationLevel":"strict","validationAction":"error","prepareConstraintValidationLevel":true}`,
 	}
 	correctedSteps = map[string][]string{
-		"8.0": {"0.0 modifyCollection BEHAVIORAL", "0.1 modifyCollection BEHAVIORAL"},
+		"8.0": revalidateSteps["8.0"],
 		"9.0": {"0.0 modifyCollection BEHAVIORAL"},
 	}
 	correctedOutcome = map[string]string{
