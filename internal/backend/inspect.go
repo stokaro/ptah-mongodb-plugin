@@ -32,9 +32,7 @@ func (p *Provider) Inspect(ctx context.Context, request *protocol.InspectRequest
 	if err != nil {
 		return nil, serverError(ctx, err)
 	}
-	schema := Schema(snapshot)
-	schema.TargetFeatures = targetFeatures(ctx)
-	return schema, nil
+	return Schema(snapshot, targetFeatures(ctx)), nil
 }
 
 // targetFeatures are the engine's features the host negotiated: the features
@@ -54,7 +52,13 @@ func targetFeatures(ctx context.Context) []string {
 // list it. A collection that holds the provider's migration state is a
 // reserved object, never a native one: its indexes are uninspected, and a
 // plan neither creates nor drops it.
-func Schema(snapshot inspect.Snapshot) *protocol.Schema {
+//
+// features are the engine features the host negotiated, which the reply
+// names. When they include schema.not-described, the reply records that it
+// does not describe the database's Search indexes, so a host neither takes
+// their absence for a removal nor a plan for a complete account of the
+// database's indexes.
+func Schema(snapshot inspect.Snapshot, features []string) *protocol.Schema {
 	coverage := &protocol.ModelCoverage{Representation: protocol.ValueInput_OBSERVED}
 	database := &protocol.NamespaceComponent{Source: snapshot.Database, Normalized: snapshot.Database}
 	for _, kind := range model.ObjectKinds {
@@ -83,7 +87,10 @@ func Schema(snapshot inspect.Snapshot) *protocol.Schema {
 		}
 		coverage.Kinds = append(coverage.Kinds, entry)
 	}
-	schema := &protocol.Schema{Complete: true, Engine: model.Engine, Coverage: coverage}
+	schema := &protocol.Schema{Complete: true, Engine: model.Engine, Coverage: coverage, TargetFeatures: features}
+	if slices.Contains(features, provider.NotDescribedFeature) {
+		schema.NotDescribed = []*protocol.SchemaCoverageLimit{{Kind: SearchIndexKind, Reason: "unsupported", Provenance: "derived-from-target"}}
+	}
 	for _, record := range snapshot.Records {
 		subject := record.Object.Subject
 		schema.NativeObjects = append(schema.NativeObjects, &protocol.Envelope{

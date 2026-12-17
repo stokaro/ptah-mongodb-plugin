@@ -1,6 +1,7 @@
 package backend_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -32,8 +33,9 @@ func TestServer(t *testing.T) {
 		provider.DecodeSourceFeature, provider.EncodeSourceFeature, provider.HCLSourceFeature, provider.HCLNumbersFeature, provider.PlanningPolicyFeature, provider.PlanningStatementStyleFeature,
 		provider.PlanningObjectContextFeature, provider.DatabaseContextFeature,
 		provider.TransactionsFeature, provider.HistoryFeature, provider.LocksFeature, provider.MigrationSplitFeature, provider.MigrationFormatFeature,
-		provider.RenderFileUnitsFeature, provider.ReverseChangesFeature,
+		provider.RenderFileUnitsFeature, provider.ReverseChangesFeature, provider.NotDescribedFeature,
 	})
+	c.Assert(backend.Description().GetEngines()[0].GetNotDescribedKinds(), qt.DeepEquals, []string{backend.SearchIndexKind})
 	c.Assert(backend.Description().GetMinContract().GetMinor(), qt.Equals, uint32(9))
 	c.Assert(backend.Description().GetEngines()[0].GetMigrationFormats()[0].GetExtension(), qt.Equals, "mongodb.json")
 }
@@ -87,7 +89,7 @@ func TestSchema(t *testing.T) {
 	c := testcheck.New(t)
 	description := backend.Description()
 
-	schema := backend.Schema(snapshot(c))
+	schema := backend.Schema(snapshot(c), nil)
 
 	c.Assert(provider.ValidateSchema(schema), qt.IsNil)
 	c.Assert(provider.ValidateModelCoverage(description, model.Engine, schema.GetCoverage()), qt.IsNil)
@@ -123,6 +125,37 @@ func partSource(parts []*protocol.NamespaceComponent) string {
 	return strings.Join(out, ".")
 }
 
+// An inspection of a session that negotiated schema.not-described says that
+// it does not describe the database's Search indexes, which the provider
+// does not read; one that did not records nothing. The SDK accepts both.
+func TestSchema_NotDescribed(t *testing.T) {
+	all := backend.Description().GetEngines()[0].GetFeatures()
+	without := slices.DeleteFunc(slices.Clone(all), func(feature string) bool { return feature == provider.NotDescribedFeature })
+	for _, test := range []struct {
+		name     string
+		features []string
+		want     []string
+	}{
+		{"negotiated", all, []string{"search_index  unsupported derived-from-target"}},
+		{"not negotiated", without, nil},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			c := testcheck.New(t)
+
+			schema := backend.Schema(snapshot(c), test.features)
+
+			_, err := provider.InspectionValues(backend.Description(), &protocol.InspectRequest{SessionId: "s"}, schema)
+			c.Assert(err, qt.IsNil)
+			c.Assert(schema.GetTargetFeatures(), qt.DeepEquals, test.features)
+			var got []string
+			for _, limit := range schema.GetNotDescribed() {
+				got = append(got, limit.GetKind()+" "+limit.GetName()+" "+limit.GetReason()+" "+limit.GetProvenance())
+			}
+			c.Assert(got, qt.DeepEquals, test.want)
+		})
+	}
+}
+
 // The provider's storage collections are reserved objects: a collection or
 // view of their names is unrepresentable, their indexes are left
 // uninspected, and none of them is a native object the host could drop.
@@ -135,7 +168,7 @@ func TestSchema_Reserved(t *testing.T) {
 		{Name: model.LockCollection, Purpose: model.LockStorage},
 	}}
 
-	schema := backend.Schema(snapshot)
+	schema := backend.Schema(snapshot, nil)
 
 	c.Assert(provider.ValidateSchema(schema), qt.IsNil)
 	c.Assert(provider.ValidateModelCoverage(description, model.Engine, schema.GetCoverage()), qt.IsNil)
@@ -184,7 +217,7 @@ func TestCheckExecution_PartialOfOneUnit(t *testing.T) {
 func TestSchema_CollectionsUnread(t *testing.T) {
 	c := testcheck.New(t)
 
-	schema := backend.Schema(inspect.Snapshot{Database: "app", CollectionsUnread: true})
+	schema := backend.Schema(inspect.Snapshot{Database: "app", CollectionsUnread: true}, nil)
 
 	c.Assert(provider.ValidateModelCoverage(backend.Description(), model.Engine, schema.GetCoverage()), qt.IsNil)
 	c.Assert(schema.GetNativeObjects(), qt.HasLen, 0)

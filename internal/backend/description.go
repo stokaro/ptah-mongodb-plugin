@@ -75,7 +75,17 @@ var engineFeatures = []string{
 	provider.RenderFileUnitsFeature,
 	// A generated migration's down file plans the reverse of its changes.
 	provider.ReverseChangesFeature,
+	// An inspection says that it does not describe Search and Vector
+	// Search indexes, which listIndexes does not return.
+	provider.NotDescribedFeature,
 }
+
+// SearchIndexKind is the kind of object an inspection never describes:
+// an Atlas Search or Vector Search index. listIndexes does not return one,
+// and $listSearchIndexes fails on a server without a search process
+// (SearchNotEnabled, 31082, on 8.0.40 and 9.0.9), so the provider reads
+// none and manages none.
+const SearchIndexKind = "search_index"
 
 // Description returns the provider description.
 func Description() *protocol.Description {
@@ -108,10 +118,11 @@ func Description() *protocol.Description {
 				Id:          ReversalID,
 				ChangeKinds: []string{model.ChangeCollection, model.ChangeView, model.ChangeIndex},
 			}},
-			HclSource:        &protocol.HCLSourceDeclaration{Blocks: hclsource.Claims()},
-			Features:         engineFeatures,
-			ReleaseLines:     releaseLines(),
-			MigrationFormats: []*protocol.MigrationFormat{{Extension: migration.Extension}},
+			HclSource:         &protocol.HCLSourceDeclaration{Blocks: hclsource.Claims()},
+			Features:          engineFeatures,
+			NotDescribedKinds: []string{SearchIndexKind},
+			ReleaseLines:      releaseLines(),
+			MigrationFormats:  []*protocol.MigrationFormat{{Extension: migration.Extension}},
 		}},
 		Features: append([]string{
 			provider.InspectFeature,
