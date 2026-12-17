@@ -2,6 +2,7 @@
 title: Migrations on MongoDB
 description: How the MongoDB provider plans schema operations, the mongodb.json migration file and its document operations, what NOT_APPLIED, PARTIAL and UNKNOWN mean for a rerun, how a backfill resumes, and what a down migration can restore.
 type: concept
+sourceMode: source-neutral
 audience:
   - database-engineer
   - ci-operator

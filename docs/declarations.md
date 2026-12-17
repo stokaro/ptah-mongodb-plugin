@@ -2,6 +2,7 @@
 title: Declaring MongoDB objects
 description: The HCL blocks that declare MongoDB collections, indexes and views, every attribute they take, why documents are canonical Extended JSON, how a schema binds to the target database, and what an export writes.
 type: reference
+sourceMode: source-neutral
 audience:
   - schema-author
   - database-engineer
