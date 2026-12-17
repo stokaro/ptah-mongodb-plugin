@@ -1,13 +1,15 @@
-// Package apply executes planned MongoDB operations against a session and
-// says what happened. Each operation is one server command and nothing makes
-// two of them atomic. Before the first command it refuses a server it must
-// not change, a mongos or a product that only speaks the MongoDB protocol,
-// and an operation the server's version or feature compatibility version
-// cannot run. Before each command it checks the preconditions the plan
-// carried; a collection UUID travels in the command itself, so the server
-// checks it atomically. A command that is refused, or never sent, ends the
-// batch with what was applied before it; a command whose effect is not known
-// ends it with an unknown outcome. Nothing is ever sent twice.
+// Package apply executes a batch of units against a session and says what
+// happened, under one outcome policy for every kind of unit. A unit is a
+// planned MongoDB operation, which is one server command, or a step the
+// caller runs itself, such as an authored document operation; nothing makes
+// two units atomic. Before the first unit it refuses a server it must not
+// change, a mongos or a product that only speaks the MongoDB protocol, and an
+// operation the server's version or feature compatibility version cannot
+// run. Before each command it checks the preconditions the plan carried; a
+// collection UUID travels in the command itself, so the server checks it
+// atomically. A unit proven to have changed nothing ends the batch with what
+// was applied before it; a unit whose effect is not known ends it with an
+// unknown outcome. Nothing is ever sent twice.
 package apply
 
 import (
@@ -35,37 +37,135 @@ type Server interface {
 	Dispatch(ctx context.Context, command bson.D) (bson.Raw, error)
 }
 
-// Execute runs operations in order and returns the outcome.
-func Execute(ctx context.Context, server Server, operations []model.Operation) *protocol.Execution {
-	if reason := refuseServer(ctx, server, operations); reason != "" {
+// Effect is what one unit did.
+type Effect int
+
+const (
+	// Applied means the server confirmed the unit.
+	Applied Effect = iota + 1
+	// NotApplied means the unit is proven to have changed nothing.
+	NotApplied
+	// Unknown means the unit may have changed something.
+	Unknown
+)
+
+// Result is what one unit did: its effect, why it did not apply when it did
+// not, and a summary of what it did when it did.
+type Result struct {
+	Effect  Effect
+	Reason  string
+	Message string
+}
+
+// Step is a unit the caller runs itself, such as an authored document
+// operation.
+type Step interface {
+	// Describe names the step for a reason: the operation and its object,
+	// never a value of its body.
+	Describe() string
+	// Run runs the step once.
+	Run(ctx context.Context) Result
+}
+
+// Unit is one unit of a batch: a planned operation, or a step when Step is
+// set.
+type Unit struct {
+	Operation model.Operation
+	Step      Step
+}
+
+// Batch is what one Execute call runs.
+type Batch struct {
+	// Units run in order.
+	Units []Unit
+	// Guard, when set, runs before each unit and returns why the batch
+	// stops before it, or "".
+	Guard func(ctx context.Context) string
+}
+
+// Execute runs the units of batch in order and returns the outcome: APPLIED
+// when every unit applied, NOT_APPLIED or PARTIAL when a unit is proven to
+// have changed nothing, UNKNOWN when it may have changed something.
+func Execute(ctx context.Context, server Server, batch Batch) *protocol.Execution {
+	if reason := refuseServer(ctx, server, batch.Units); reason != "" {
 		return stopped(0, reason)
 	}
-	for i, operation := range operations {
+	var messages []string
+	for i, unit := range batch.Units {
 		if ctx.Err() != nil {
-			return stopped(i, fmt.Sprintf("the call was canceled before %s was sent", describe(operation)))
+			return stopped(i, fmt.Sprintf("the call was canceled before %s was sent", unit.describe()))
 		}
-		uuid, reason := precondition(ctx, server, operation)
-		if reason != "" {
-			return stopped(i, describe(operation)+": "+reason)
-		}
-		reply, err := server.Dispatch(ctx, command(operation, uuid))
-		var refused *connect.RefusedError
-		switch {
-		case errors.As(err, &refused):
-			return stopped(i, describe(operation)+": "+refusal(refused))
-		case errors.Is(err, connect.ErrNotSent):
-			return stopped(i, describe(operation)+": "+connect.ErrNotSent.Error())
-		case err != nil:
-			return &protocol.Execution{
-				Outcome: protocol.Execution_UNKNOWN, AppliedCount: count(i),
-				Diagnostic: diagnostic(describe(operation) + ": " + connect.ErrOutcome.Error() + "; inspect the database before going on"),
+		if batch.Guard != nil {
+			if reason := batch.Guard(ctx); reason != "" {
+				return stopped(i, reason)
 			}
 		}
-		if operation.Op == model.OpCreateIndex && created(reply) == 0 {
-			return stopped(i, describe(operation)+": the index already existed, so the command changed nothing; the plan read an older state")
+		result := unit.run(ctx, server)
+		switch result.Effect {
+		case Applied:
+			if result.Message != "" {
+				messages = append(messages, result.Message)
+			}
+		case Unknown:
+			return &protocol.Execution{Outcome: protocol.Execution_UNKNOWN, AppliedCount: count(i), Diagnostic: diagnostic(result.Reason)}
+		default:
+			return stopped(i, result.Reason)
 		}
 	}
-	return &protocol.Execution{Outcome: protocol.Execution_APPLIED, AppliedCount: count(len(operations))}
+	return &protocol.Execution{Outcome: protocol.Execution_APPLIED, AppliedCount: count(len(batch.Units)), Message: summary(len(batch.Units), messages)}
+}
+
+// summary says what an applied batch did: the one unit's message, or how
+// many units applied when any of them said what it did.
+func summary(units int, messages []string) string {
+	switch {
+	case units == 1 && len(messages) == 1:
+		return messages[0]
+	case len(messages) == 0:
+		return ""
+	default:
+		return fmt.Sprintf("%d units applied", units)
+	}
+}
+
+func (u Unit) describe() string {
+	if u.Step != nil {
+		return u.Step.Describe()
+	}
+	return describe(u.Operation)
+}
+
+func (u Unit) run(ctx context.Context, server Server) Result {
+	if u.Step != nil {
+		return u.Step.Run(ctx)
+	}
+	return runOperation(ctx, server, u.Operation)
+}
+
+// runOperation checks the preconditions of a planned operation and sends its
+// one command.
+func runOperation(ctx context.Context, server Server, operation model.Operation) Result {
+	notApplied := func(reason string) Result {
+		return Result{Effect: NotApplied, Reason: describe(operation) + ": " + reason}
+	}
+	uuid, reason := precondition(ctx, server, operation)
+	if reason != "" {
+		return notApplied(reason)
+	}
+	reply, err := server.Dispatch(ctx, command(operation, uuid))
+	var refused *connect.RefusedError
+	switch {
+	case errors.As(err, &refused):
+		return notApplied(refusal(refused))
+	case errors.Is(err, connect.ErrNotSent):
+		return notApplied(connect.ErrNotSent.Error())
+	case err != nil:
+		return Result{Effect: Unknown, Reason: describe(operation) + ": " + connect.ErrOutcome.Error() + "; inspect the database before going on"}
+	}
+	if operation.Op == model.OpCreateIndex && created(reply) == 0 {
+		return notApplied("the index already existed, so the command changed nothing; the plan read an older state")
+	}
+	return Result{Effect: Applied}
 }
 
 // stopped is the outcome of a batch that stopped before operation i with no
@@ -176,8 +276,10 @@ func cause(err error) string {
 	return "the read failed"
 }
 
-// refuseServer returns why the batch must not run on server, or "".
-func refuseServer(ctx context.Context, server Server, operations []model.Operation) string {
+// refuseServer returns why the batch must not run on server, or "". The
+// product and topology refusal holds for every unit; the version checks are
+// those the planned operations carry.
+func refuseServer(ctx context.Context, server Server, units []Unit) string {
 	identity, err := server.Identify(ctx)
 	if err != nil {
 		return "the server could not be identified before the first command: " + cause(err)
@@ -190,8 +292,9 @@ func refuseServer(ctx context.Context, server Server, operations []model.Operati
 	case identity.Hosted != "":
 		return "the address names " + identity.Hosted + ", which implements the MongoDB protocol on another engine; the provider changes MongoDB servers only"
 	}
-	for _, operation := range operations {
-		if operation.Expect.Server == "" {
+	for _, unit := range units {
+		operation := unit.Operation
+		if unit.Step != nil || operation.Expect.Server == "" {
 			continue
 		}
 		if !atLeast(identity.Version, operation.Expect.Server) {

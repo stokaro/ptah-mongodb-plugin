@@ -101,7 +101,11 @@ func execute(ctx context.Context, c *qt.C, s *server, operations ...model.Operat
 	for _, operation := range operations {
 		c.Assert(operation.Validate(), qt.IsNil)
 	}
-	result := apply.Execute(ctx, s, operations)
+	batch := apply.Batch{}
+	for _, operation := range operations {
+		batch.Units = append(batch.Units, apply.Unit{Operation: operation})
+	}
+	result := apply.Execute(ctx, s, batch)
 	return result, provider.CheckExecution(len(operations), result)
 }
 

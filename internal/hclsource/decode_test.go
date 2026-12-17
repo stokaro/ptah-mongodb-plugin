@@ -202,6 +202,16 @@ func TestDecode_FailurePath(t *testing.T) {
 			`invalid MongoDB declaration: schema.hcl:1:1: mongodb_collection "system.views": "system.views" is a namespace MongoDB manages; a schema declares none`,
 		},
 		{
+			"the provider's history collection",
+			[]*protocol.SourceBlock{block(hclsource.CollectionBlock, "ptah.history", 1, nil)},
+			`invalid MongoDB declaration: schema.hcl:1:1: mongodb_collection "ptah.history": "ptah.history" holds the provider's migration state; a schema declares none`,
+		},
+		{
+			"a view named as the provider's lock collection",
+			[]*protocol.SourceBlock{block(hclsource.ViewBlock, "ptah.locks", 1, []entry{{"view_on", text("users")}, {"pipeline", text(`[]`)}})},
+			`invalid MongoDB declaration: schema.hcl:1:1: mongodb_view "ptah.locks": "ptah.locks" holds the provider's migration state; a schema declares none`,
+		},
+		{
 			"a collection declared twice",
 			[]*protocol.SourceBlock{block(hclsource.CollectionBlock, "users", 1, nil), block(hclsource.CollectionBlock, "users", 9, nil)},
 			`invalid MongoDB declaration: schema.hcl:9:1: mongodb_collection "users": collection "users" is declared at schema.hcl:1:1 too`,

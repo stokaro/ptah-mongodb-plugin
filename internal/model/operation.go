@@ -238,6 +238,9 @@ func (o Operation) Validate() error {
 	if ProtectedCollection(o.Collection) {
 		return fmt.Errorf("%w: collection %q is managed by MongoDB, not by a schema", ErrDeclaration, o.Collection)
 	}
+	if StorageCollection(o.Collection) != NoStorage {
+		return fmt.Errorf("%w: collection %q holds the provider's migration state, not a schema", ErrDeclaration, o.Collection)
+	}
 	if (o.Op.Kind() == KindIndex) != (o.Index != "") {
 		return fmt.Errorf("%w: an index operation, and only one, names its index", ErrPayload)
 	}

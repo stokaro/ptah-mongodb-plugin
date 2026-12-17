@@ -19,7 +19,7 @@ import (
 func (p *Provider) NormalizeValues(_ context.Context, request *protocol.NormalizeValuesRequest) (*protocol.NormalizedValues, error) {
 	result := &protocol.NormalizedValues{Complete: true}
 	for i, input := range request.GetValues() {
-		value, err := normalize(input)
+		value, err := normalizeValue(input)
 		if err != nil {
 			return nil, runtime.ErrorWithReason(codes.InvalidArgument, fmt.Sprintf("value %d: %s", i, reasonOf(err)))
 		}

@@ -23,6 +23,7 @@ import (
 type Provider struct {
 	mu       sync.Mutex
 	sessions map[string]*connect.Conn
+	runs     runs
 }
 
 // New returns a provider with no open session.
@@ -69,6 +70,7 @@ func (p *Provider) Close(ctx context.Context, request *protocol.CloseRequest) er
 	conn := p.sessions[request.GetSessionId()]
 	delete(p.sessions, request.GetSessionId())
 	p.mu.Unlock()
+	p.runs.close(ctx, request.GetSessionId(), conn)
 	if err := conn.Close(ctx); err != nil {
 		return serverError(ctx, err)
 	}

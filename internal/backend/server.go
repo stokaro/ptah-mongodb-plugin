@@ -22,5 +22,12 @@ func Server() runtime.Server {
 		ValueConverter:   mongodb,
 		FeaturePlanner:   mongodb,
 		DatabaseContexts: mongodb,
+
+		// Versioned migrations.
+		Transactions:     mongodb,
+		History:          mongodb,
+		Locks:            mongodb,
+		MigrationSplits:  mongodb,
+		MigrationEncoder: mongodb,
 	}
 }

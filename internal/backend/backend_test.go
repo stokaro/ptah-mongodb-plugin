@@ -30,7 +30,9 @@ func TestServer(t *testing.T) {
 		provider.RenderFeature, provider.ExecuteFeature, provider.ConvertValuesFeature, provider.PlanFeaturesFeature,
 		provider.DecodeSourceFeature, provider.EncodeSourceFeature, provider.HCLSourceFeature, provider.HCLNumbersFeature, provider.PlanningPolicyFeature, provider.PlanningStatementStyleFeature,
 		provider.PlanningObjectContextFeature, provider.DatabaseContextFeature,
+		provider.TransactionsFeature, provider.HistoryFeature, provider.LocksFeature, provider.MigrationSplitFeature, provider.MigrationFormatFeature,
 	})
+	c.Assert(backend.Description().GetEngines()[0].GetMigrationFormats()[0].GetExtension(), qt.Equals, "mongodb.json")
 }
 
 // MongoDB analyzes no SQL, so a host that requires sql.analyze refuses the
@@ -104,6 +106,62 @@ func TestSchema(t *testing.T) {
 	normalized, err := backend.New().NormalizeValues(c.Context(), batch)
 	c.Assert(err, qt.IsNil)
 	c.Assert(provider.ValidateNormalizedInspection(description, request, schema, normalized), qt.IsNil)
+}
+
+// The provider's storage collections are reserved objects: a collection or
+// view of their names is unrepresentable, their indexes are left
+// uninspected, and none of them is a native object the host could drop.
+func TestSchema_Reserved(t *testing.T) {
+	c := testcheck.New(t)
+	description := backend.Description()
+	snapshot := inspect.Snapshot{Database: "app", Reserved: []inspect.Reserved{
+		{Name: model.CheckpointCollection, Purpose: model.CheckpointStorage},
+		{Name: model.HistoryCollection, Purpose: model.HistoryStorage},
+		{Name: model.LockCollection, Purpose: model.LockStorage},
+	}}
+
+	schema := backend.Schema(snapshot)
+
+	c.Assert(provider.ValidateSchema(schema), qt.IsNil)
+	c.Assert(provider.ValidateModelCoverage(description, model.Engine, schema.GetCoverage()), qt.IsNil)
+	c.Assert(schema.GetNativeObjects(), qt.HasLen, 0)
+	var reserved []string
+	for _, object := range schema.GetReservedObjects() {
+		reserved = append(reserved, object.GetObject().GetName()+" "+object.GetPurpose().String())
+	}
+	c.Assert(reserved, qt.DeepEquals, []string{"ptah.checkpoints HISTORY", "ptah.history HISTORY", "ptah.locks LOCK"})
+	var states []string
+	for _, subject := range schema.GetCoverage().GetSubjects() {
+		states = append(states, subject.GetSubject().GetKind()+" "+subject.GetSubject().GetName()+" "+subject.GetKnowledge().GetState().String())
+	}
+	c.Assert(states, qt.HasLen, 6)
+	c.Assert(states[2:4], qt.DeepEquals, []string{"ptah.run/mongodb/collection ptah.history UNREPRESENTABLE", "ptah.run/mongodb/view ptah.history UNREPRESENTABLE"})
+	index := schema.GetCoverage().GetKinds()[2]
+	c.Assert(index.GetRegions(), qt.HasLen, 4)
+	c.Assert(index.GetRegions()[3].GetScope().GetPathPrefix()[0].GetSource(), qt.Equals, "ptah.locks")
+	c.Assert(index.GetRegions()[3].GetKnowledge().GetState(), qt.Equals, protocol.ModelKnowledge_UNINSPECTED)
+
+	request := &protocol.InspectRequest{SessionId: "s"}
+	batch, err := provider.InspectionValues(description, request, schema)
+	c.Assert(err, qt.IsNil)
+	normalized, err := backend.New().NormalizeValues(c.Context(), batch)
+	c.Assert(err, qt.IsNil)
+	c.Assert(provider.ValidateNormalizedInspection(description, request, schema, normalized), qt.IsNil)
+}
+
+// A backfill that stops between batches is reported UNKNOWN rather than
+// PARTIAL. PARTIAL counts whole units: a reply of PARTIAL with no unit
+// applied is malformed, and the SDK reads it as UNKNOWN without the reason.
+func TestCheckExecution_PartialOfOneUnit(t *testing.T) {
+	c := testcheck.New(t)
+
+	err := provider.CheckExecution(1, &protocol.Execution{
+		Outcome: protocol.Execution_PARTIAL, Diagnostic: &protocol.ProviderDiagnostic{Reason: "the call ended between batches after 2 batches"},
+	})
+
+	var failed *provider.ExecutionError
+	c.Assert(err, qt.ErrorAs, &failed)
+	c.Assert(*failed, qt.DeepEquals, provider.ExecutionError{Outcome: protocol.Execution_UNKNOWN})
 }
 
 // A refused listCollections leaves every kind uninspected in the database:

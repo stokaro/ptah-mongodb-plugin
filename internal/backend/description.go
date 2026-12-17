@@ -3,7 +3,10 @@
 // collections, views and indexes, normalizes values of the provider's own
 // object kinds, decodes and encodes their HCL declarations, compares a
 // desired state with the observed one, plans the changes as typed MongoDB
-// operations, renders them as native units and executes those.
+// operations, renders them as native units and executes those. For
+// versioned migrations it keeps history and locks in the target database,
+// splits and writes mongodb.json files, and executes their document
+// operations.
 //
 // The provider analyzes and executes no SQL: its units are native envelopes,
 // and it lists no sql.analyze.
@@ -14,7 +17,9 @@ import (
 	"ptah.run/provider-sdk/provider"
 
 	"github.com/stokaro/ptah-mongodb-plugin/internal/buildversion"
+	"github.com/stokaro/ptah-mongodb-plugin/internal/docop"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/hclsource"
+	"github.com/stokaro/ptah-mongodb-plugin/internal/migration"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/model"
 )
 
@@ -34,10 +39,13 @@ const semanticIdentity = "mongodb-1"
 const PlanningID = "operations"
 
 // minMinor is the contract minor the provider needs: 26.8 added the NUMBER
-// attribute of HCL claims, which ttl_seconds, size and max use.
+// attribute of HCL claims, which ttl_seconds, size and max use, and the
+// migration format.
 const minMinor = 8
 
-// engineFeatures are the two-way features the engine takes part in.
+// engineFeatures are the two-way features the engine takes part in: the
+// declarative schema workflow, then versioned migrations, whose history and
+// locks live in the target database and whose files are mongodb.json.
 var engineFeatures = []string{
 	provider.DecodeSourceFeature,
 	provider.EncodeSourceFeature,
@@ -47,6 +55,12 @@ var engineFeatures = []string{
 	provider.PlanningStatementStyleFeature,
 	provider.PlanningObjectContextFeature,
 	provider.DatabaseContextFeature,
+
+	provider.TransactionsFeature,
+	provider.HistoryFeature,
+	provider.LocksFeature,
+	provider.MigrationSplitFeature,
+	provider.MigrationFormatFeature,
 }
 
 // Description returns the provider description.
@@ -60,7 +74,7 @@ func Description() *protocol.Description {
 		Engines: []*protocol.Engine{{
 			Id:          model.Engine,
 			Identifiers: identifierRules(),
-			ValueModels: model.ValueModels(),
+			ValueModels: append(model.ValueModels(), docop.ValueModel()),
 			Comparisons: []*protocol.ModelComparison{{
 				Id:          ComparisonID,
 				Kinds:       model.ObjectKinds,
@@ -73,9 +87,10 @@ func Description() *protocol.Description {
 				OperationKinds: model.ObjectKinds,
 				ContextKinds:   model.ObjectKinds,
 			}},
-			HclSource:    &protocol.HCLSourceDeclaration{Blocks: hclsource.Claims()},
-			Features:     engineFeatures,
-			ReleaseLines: releaseLines(),
+			HclSource:        &protocol.HCLSourceDeclaration{Blocks: hclsource.Claims()},
+			Features:         engineFeatures,
+			ReleaseLines:     releaseLines(),
+			MigrationFormats: []*protocol.MigrationFormat{{Extension: migration.Extension}},
 		}},
 		Features: append([]string{
 			provider.InspectFeature,
@@ -83,7 +98,7 @@ func Description() *protocol.Description {
 			provider.CompareModelsFeature,
 			provider.ErrorReasonsFeature,
 
-			// The declarative schema workflow.
+			// The declarative schema workflow and versioned migrations.
 			provider.RenderFeature,
 			provider.ExecuteFeature,
 			provider.ConvertValuesFeature,

@@ -7,6 +7,7 @@ import (
 
 	"github.com/stokaro/ptah-mongodb-plugin/internal/codec"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/compare"
+	"github.com/stokaro/ptah-mongodb-plugin/internal/docop"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/model"
 )
 
@@ -23,7 +24,7 @@ var codecErrors = []error{
 
 // modelErrors are the refusals whose text the provider writes: it names
 // fields and object names, and never quotes a value.
-var modelErrors = []error{compare.ErrRecord, model.ErrReference, model.ErrDeclaration, model.ErrPayload}
+var modelErrors = []error{compare.ErrRecord, model.ErrReference, model.ErrDeclaration, model.ErrPayload, docop.ErrOperation}
 
 // reasonOf returns the reason for a refusal of a value or a comparison
 // record. A codec refusal reads as its sentinel, after the model sentinel

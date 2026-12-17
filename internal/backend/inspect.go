@@ -37,7 +37,9 @@ func (p *Provider) Inspect(ctx context.Context, request *protocol.InspectRequest
 // native object with complete subject coverage, every object found and not
 // described with unrepresentable coverage and its reason, and for each kind
 // complete knowledge of the session's database unless the server refused to
-// list it.
+// list it. A collection that holds the provider's migration state is a
+// reserved object, never a native one: its indexes are uninspected, and a
+// plan neither creates nor drops it.
 func Schema(snapshot inspect.Snapshot) *protocol.Schema {
 	coverage := &protocol.ModelCoverage{Representation: protocol.ValueInput_OBSERVED}
 	database := &protocol.NamespaceComponent{Source: snapshot.Database, Normalized: snapshot.Database}
@@ -58,6 +60,12 @@ func Schema(snapshot inspect.Snapshot) *protocol.Schema {
 					Knowledge: unknown(protocol.ModelKnowledge_UNINSPECTED, "the server refused listIndexes on the collection for lack of privilege"),
 				})
 			}
+			for _, reserved := range snapshot.Reserved {
+				entry.Regions = append(entry.Regions, &protocol.ModelNamespaceKnowledge{
+					Scope:     &protocol.ModelNamespace{Database: database, PathPrefix: []*protocol.NamespaceComponent{{Source: reserved.Name, Normalized: reserved.Name}}},
+					Knowledge: unknown(protocol.ModelKnowledge_UNINSPECTED, reservedReason),
+				})
+			}
 		}
 		coverage.Kinds = append(coverage.Kinds, entry)
 	}
@@ -74,7 +82,35 @@ func Schema(snapshot inspect.Snapshot) *protocol.Schema {
 	for _, found := range snapshot.Unrepresentable {
 		coverage.Subjects = append(coverage.Subjects, subjectCoverage(found.Subject, unknown(protocol.ModelKnowledge_UNREPRESENTABLE, found.Reason)))
 	}
+	for _, reserved := range snapshot.Reserved {
+		reserve(schema, snapshot.Database, reserved)
+	}
 	return schema
+}
+
+// reservedReason is the coverage reason of the provider's own storage.
+const reservedReason = "the collection holds the provider's migration state; no schema manages it"
+
+// reservedKinds are the kinds a name of the provider's storage conflicts
+// with: a collection or a view of that name would take its place.
+var reservedKinds = []string{model.KindCollection, model.KindView}
+
+// reserve reports one collection of the provider's storage as reserved,
+// and each kind its name conflicts with as unrepresentable, so a desired
+// state can neither create nor drop it.
+func reserve(schema *protocol.Schema, database string, reserved inspect.Reserved) {
+	purpose := protocol.ReservedObject_HISTORY
+	if reserved.Purpose == model.LockStorage {
+		purpose = protocol.ReservedObject_LOCK
+	}
+	object := model.Subject{Kind: model.KindCollection, Database: database, Name: reserved.Name}
+	schema.ReservedObjects = append(schema.ReservedObjects, &protocol.ReservedObject{
+		Object: object.Reference(), NormalizedObject: object.Reference(), Purpose: purpose, ConflictKinds: reservedKinds,
+	})
+	for _, kind := range reservedKinds {
+		subject := model.Subject{Kind: kind, Database: database, Name: reserved.Name}
+		schema.Coverage.Subjects = append(schema.Coverage.Subjects, subjectCoverage(subject, unknown(protocol.ModelKnowledge_UNREPRESENTABLE, reservedReason)))
+	}
 }
 
 func subjectCoverage(subject model.Subject, knowledge *protocol.ModelKnowledge) *protocol.ModelSubjectCoverage {

@@ -65,6 +65,8 @@ func TestOperationValidate_FailurePath(t *testing.T) {
 			want: `.*collection "system.profile" is managed by MongoDB, not by a schema`},
 		{name: "a time-series bucket collection", op: model.OpDropCollection, collection: "system.buckets.weather", uuid: true,
 			want: `.*collection "system.buckets.weather" is managed by MongoDB, not by a schema`},
+		{name: "the provider's checkpoint collection", op: model.OpCreateCollection, collection: "ptah.checkpoints", body: `{}`,
+			want: `.*collection "ptah.checkpoints" holds the provider's migration state, not a schema`},
 		{name: "the _id index dropped", op: model.OpDropIndex, collection: "users", index: "_id_", uuid: true, key: idKey,
 			want: `.*the _id_ index belongs to its collection; it is never dropped or changed`},
 		{name: "the _id index hidden", op: model.OpModifyIndex, collection: "users", index: "_id_", body: `{"hidden":true}`, uuid: true, key: idKey,

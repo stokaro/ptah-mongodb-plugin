@@ -10,7 +10,6 @@ import (
 	"ptah.run/provider-sdk/runtime"
 
 	"github.com/stokaro/ptah-mongodb-plugin/internal/address"
-	"github.com/stokaro/ptah-mongodb-plugin/internal/apply"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/hclsource"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/model"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/plan"
@@ -109,25 +108,4 @@ func operation(envelope *protocol.Envelope) (model.Operation, error) {
 		return model.Operation{}, fmt.Errorf("%w: the unit belongs to another provider", model.ErrPayload)
 	}
 	return values.Operation(envelope)
-}
-
-// Execute runs a batch of native units on the session.
-func (p *Provider) Execute(ctx context.Context, request *protocol.ExecuteRequest) (*protocol.Execution, error) {
-	conn, err := p.session(request.GetSessionId())
-	if err != nil {
-		return nil, err
-	}
-	operations := make([]model.Operation, 0, len(request.GetUnits()))
-	for i, unit := range request.GetUnits() {
-		native := unit.GetNative()
-		if native == nil {
-			return nil, runtime.ErrorWithReason(codes.InvalidArgument, fmt.Sprintf("unit %d is not a MongoDB operation: the provider runs no SQL", i))
-		}
-		operation, err := operation(native)
-		if err != nil {
-			return nil, runtime.ErrorWithReason(codes.InvalidArgument, fmt.Sprintf("unit %d: %s", i, reasonOf(err)))
-		}
-		operations = append(operations, operation)
-	}
-	return apply.Execute(ctx, conn, operations), nil
 }

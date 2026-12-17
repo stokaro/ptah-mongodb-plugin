@@ -142,6 +142,9 @@ func decodeFragment(file string, fragment *protocol.SourceFragment) (fragmentObj
 	if model.ProtectedCollection(subject.Namespace()) {
 		return fragmentObject{}, b.fail("%q is a namespace MongoDB manages; a schema declares none", subject.Namespace())
 	}
+	if model.StorageCollection(subject.Namespace()) != model.NoStorage {
+		return fragmentObject{}, b.fail("%q holds the provider's migration state; a schema declares none", subject.Namespace())
+	}
 	return fragmentObject{subject: subject, payload: payload, block: b}, nil
 }
 
