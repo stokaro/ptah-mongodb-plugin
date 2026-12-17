@@ -187,12 +187,13 @@ tests; without it they build one.
 
 A tag that starts with `v` runs `.github/workflows/release.yml`, which
 publishes a GitHub release through GoReleaser (`.goreleaser.yaml`). Each
-release carries one archive per platform, `checksums.txt`,
-`release-lines.json`, and `ptah-provider.json`, which a host reads to choose
-the newest release whose minimum provider contract it meets:
+release carries one archive per platform, the SPDX SBOM of each archive,
+`checksums.txt`, `release-lines.json`, and `ptah-provider.json`, which a host
+reads to choose the newest release whose minimum provider contract it meets:
 
 ```text
 ptah-plugin-mongodb_<version>_<os>_<arch>.tar.gz   (.zip on Windows)
+ptah-plugin-mongodb_<version>_<os>_<arch>.tar.gz.sbom.json
 checksums.txt
 release-lines.json
 ptah-provider.json
@@ -200,7 +201,22 @@ ptah-provider.json
 
 `<version>` is the tag without the leading `v`. The platforms are linux,
 darwin and windows on amd64 and arm64. The binaries are built with
-`CGO_ENABLED=0` and `-trimpath`.
+`CGO_ENABLED=0` and `-trimpath`. Every file `checksums.txt` lists has a build
+provenance attestation, which `gh attestation verify <file> --repo
+stokaro/ptah-mongodb-plugin` checks.
+
+The workflow tests a release with the newest published Ptah that speaks the
+provider contract this provider needs, and fails when no Ptah release does,
+since no released Ptah could install it then. Before it publishes, that Ptah
+installs the archives GoReleaser built from the tagged commit, served from a
+mirror of GitHub's release download layout through
+`ptah providers install --download-base-url`, runs a schema apply, and
+follows every guide of `docs/`, against MongoDB 8.0 and 9.0. After the
+publish, it installs the release from GitHub into an empty cache on Linux,
+macOS and Windows on amd64 and arm64 and starts the provider with
+`ptah providers check`, and follows the guides again with the release from
+GitHub. A pull request that changes the release configuration runs the same
+gate before publishing when a qualifying Ptah release exists.
 
 ## License
 

@@ -57,6 +57,12 @@ archives:
       - README.md
       - LICENSE
 
+# A software bill of materials for each archive, written by syft, which the
+# release workflow installs: <archive>.sbom.json, in SPDX JSON.
+sboms:
+  - id: archive
+    artifacts: archive
+
 # One line per archive in `sha256sum` format: "<hex digest>  <file name>".
 checksum:
   name_template: checksums.txt

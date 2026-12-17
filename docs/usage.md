@@ -68,7 +68,17 @@ collection UUIDs of the database Ptah read. The
 page covers a chosen version, a build of your own selected through a manifest,
 and the refusal Ptah prints when the provider is missing. Ptah holds no MongoDB
 implementation of its own, so a command that names a MongoDB address without
-the provider is refused.
+the provider is refused. [Get started](getting-started.md) shows that refusal,
+the install and a first schema apply as commands to run.
+
+`ptah providers install` checks the archive it downloads against the
+release's `checksums.txt` before it unpacks it. Each release also carries an
+SPDX SBOM per archive and a build provenance attestation for every file
+`checksums.txt` lists. To check a file you downloaded yourself:
+
+```console
+gh attestation verify ptah-plugin-mongodb_<version>_linux_amd64.tar.gz --repo stokaro/ptah-mongodb-plugin
+```
 
 ## Write the address
 
