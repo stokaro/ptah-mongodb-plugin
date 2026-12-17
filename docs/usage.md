@@ -117,11 +117,40 @@ does not answer opens no session. A login the server refuses opens no session
 either: the reason is `the MongoDB server refused the credentials`.
 
 Reads go to the primary whatever `readPreference` the address names, so an
-inspection sees the catalog that a change after it acts on. A schema command or
-a document operation is sent once: the driver's adaptive retry is off, and the
-provider never sends a command a second time on its own. The provider opens no
-MongoDB transaction. Each unit is its own command, and a batch can stop part of
-the way; [Migrations on MongoDB](migrations.md) says what each outcome means.
+inspection sees the catalog that a change after it acts on. The provider opens
+no MongoDB transaction. Each unit is its own command, and a batch can stop part
+of the way; [Migrations on MongoDB](migrations.md) says what each outcome
+means.
+
+The provider never sends a command a second time on its own, and it turns off
+the driver's adaptive retry of an overloaded server. A schema command, such as
+`create`, `createIndexes` or `collMod`, goes through the driver's
+`runCommand`, which the driver never retries, so it is sent once.
+
+The other writes go through the driver's write methods. On a replica set, the
+driver retries a retryable write once after a network error or a primary
+change, because `retryWrites` is true unless the address sets it false:
+
+| Write | Command | Retried on a replica set |
+| --- | --- | --- |
+| A document operation `insert` | `insert`, ordered | yes |
+| An `update` or `delete` without `multi` | `update` or `delete` of one document | yes |
+| An `update` or `delete` with `multi: true`, and each batch of a backfill | `update` or `delete` of many documents | no |
+| The writes to the history, the lock and the checkpoints | `insert`, `update` and `delete` of one document | yes |
+
+A retried write is applied once. The driver sends it again in the same
+session with the same transaction number, and the server records which
+transaction numbers it applied: it answers a retry of an applied write with
+the result of the first attempt and does not apply it again. MongoDB retries no
+write of many documents, so the provider reports such a write that fails part
+of the way as `UNKNOWN`. A standalone server has no retryable writes, and
+there every write is sent once. `retryWrites=false` in the address turns the
+retries off everywhere.
+
+Reads retry once in the same way, under `retryReads`, which is also true
+unless the address sets it false: `listCollections`, `listIndexes`, the `find`
+of a backfill batch and the count of an `assert` or a converging backfill. A
+read changes nothing, so a retry is safe.
 
 Writes to the provider's own collections use the `majority` write concern.
 Schema commands and document operations use the write concern the address
