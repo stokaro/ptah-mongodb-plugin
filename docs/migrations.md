@@ -45,23 +45,34 @@ to MongoDB.
 ## Planned operations
 
 A plan turns each change into typed operations. Each operation is one MongoDB
-command, and the provider checks a precondition before it sends it:
+command, and the provider checks the object it names before it sends it:
 
 | Operation | Command | Checked before it is sent |
 | --- | --- | --- |
 | `createCollection`, `createView` | `create` | nothing; the server refuses a name that exists |
-| `modifyCollection` | `collMod` | the collection's UUID, sent as `collectionUUID` |
-| `dropCollection` | `drop` | the collection's UUID |
-| `createIndex` | `createIndexes` | the collection's UUID, or that the collection the plan creates exists |
-| `modifyIndex` | `collMod` with `index` | the UUID and the index's key pattern |
-| `dropIndex` | `dropIndexes` | the UUID and the index's key pattern |
-| `modifyView` | `collMod` with `viewOn` and `pipeline` | the view's definition as the plan read it |
-| `dropView` | `drop` | the view's definition |
+| `modifyCollection` | `collMod` | the collection exists with the options the operation expects |
+| `dropCollection` | `drop` | the collection exists with the options the operation expects |
+| `createIndex` | `createIndexes` | the collection exists |
+| `modifyIndex` | `collMod` with `index` | the index exists with the specification the operation expects |
+| `dropIndex` | `dropIndexes` | the index exists with the specification the operation expects |
+| `modifyView` | `collMod` with `viewOn` and `pipeline` | the view exists with the definition the operation expects |
+| `dropView` | `drop` | the view exists with the definition the operation expects |
 
-A UUID check means a unit planned against a collection never runs on another
-collection created under the same name. There is no raw command: an operation
-validates its own body, so a unit cannot carry a command the planner would not
-write.
+An operation of a plan also expects the UUID of each collection the plan
+read. `ptah schema apply`, and a saved plan applied later, never run a unit on
+a collection that was dropped and created again under the same name, even
+with the same definition. A command on an existing collection carries a UUID
+as `collectionUUID`: the plan's, or the one the provider read just before the
+command, so the server refuses the command when the collection is replaced
+between the check and the command.
+
+A change in several steps expects, at each step, the definition the steps
+before it leave, as the server reports it. When a check fails, the unit is
+`NOT_APPLIED`, and the reason names the fields that differ, never their
+values.
+
+There is no raw command: an operation validates its own body, so a unit
+cannot carry a command the planner would not write.
 
 The plan orders the operations by their dependencies:
 
@@ -211,15 +222,27 @@ payload. The same plan gives the same bytes every time:
   "provider": "github.com/stokaro/ptah-mongodb-plugin",
   "units": [
     {"op":"native","kind":"ptah.run/mongodb/collection","schemaVersion":{"$numberLong":"1"},"owner":{"engine":"mongodb","kind":"ptah.run/mongodb/collection","name":"users"},"definitionSha256":"21dc80817815a4368ae3d55943d6e63879a304c05c40cb02dda6f13b18f61718","payload":{"op":"createCollection","collection":"users","body":{"validator":{"email":{"$type":"string"}}}}},
-    {"op":"native","kind":"ptah.run/mongodb/index","schemaVersion":{"$numberLong":"1"},"owner":{"engine":"mongodb","path":["users"],"kind":"ptah.run/mongodb/index","name":"email_1"},"definitionSha256":"df63ad39c378e560c1b0abbdd52092f3a3ccce30a8d898cd0cf6275ac30fbfa6","payload":{"op":"createIndex","collection":"users","index":"email_1","body":{"key":{"email":{"$numberInt":"1"}},"name":"email_1","unique":true},"expect":{"fresh":true}}}
+    {"op":"native","kind":"ptah.run/mongodb/index","schemaVersion":{"$numberLong":"1"},"owner":{"engine":"mongodb","path":["users"],"kind":"ptah.run/mongodb/index","name":"email_1"},"definitionSha256":"df63ad39c378e560c1b0abbdd52092f3a3ccce30a8d898cd0cf6275ac30fbfa6","payload":{"op":"createIndex","collection":"users","index":"email_1","body":{"key":{"email":{"$numberInt":"1"}},"name":"email_1","unique":true}}}
   ]
 }
 ```
 
-A `native` unit runs as the operation would from a plan, with the same
-preconditions. The provider writes a unit only when it reads back unchanged,
-and refuses to write anything else; a refusal names the unit, and Ptah writes
-no file. A document operation is never generated: a schema difference says
+A `native` unit runs as the operation would from a plan, with one
+difference: it expects no collection UUID. A file applies to any database at
+the version it was generated for, not only to the one Ptah read, and a
+collection has another UUID in every database. A unit of a file expects each
+object by name and by definition instead: a change or a drop expects the
+collection's options, the index's specification or the view's definition the
+plan read, and a creation expects the name to be free, which the server
+checks. On a database that has drifted from the version the file expects, the
+first unit that finds another definition is `NOT_APPLIED`, and nothing after
+it runs. The command still carries the UUID the provider read just before
+it.
+
+The provider writes the units of a file without the UUID, and refuses an
+operation that would then check nothing; a refusal names the unit, and Ptah
+writes no file. Otherwise it writes a unit only when the unit reads back
+unchanged. A document operation is never generated: a schema difference says
 nothing about how documents should change, so you write those units yourself,
 in the same file or in one of their own. After you edit a file, rewrite
 `ptah.sum` with `ptah migrations hash`.
@@ -325,14 +348,36 @@ later migration.
 
 ## Down migrations
 
-A generated down file holds the plan in reverse: it drops what the up file
-created, creates again what the up file dropped, and restores a validator, a
-TTL, a hidden flag or a view definition. It restores definitions, never data:
+A generated down file holds the reverse of each change of the up file,
+planned against the state the up file leaves:
+
+- What the up file created is dropped. The drop expects the definition the
+  creation produced.
+- What the up file dropped is created again from its definition. A collection
+  comes back with its indexes.
+- A change from one definition to another changes it back: a validator and
+  its level and action, a capped limit, a TTL, a hidden flag, a unique index
+  or a view's pipeline. The reverse takes the steps the forward rules require,
+  so on 9.0 a collection leaves the `constraint` level, or reaches it again,
+  through the same steps a plan takes. An index that `collMod` cannot change
+  back, such as one made unique, is dropped and created again.
+
+Each reverse change carries the effect a forward change of its kind carries,
+so restoring a dropped TTL index, or a lower capped limit, is destructive.
+The units of a down file expect objects by name and definition, as the up
+file's do.
+
+A down file restores definitions, never data, and Ptah prints a note for each
+change whose reverse cannot restore what the forward change removed:
 
 - a collection the up file dropped comes back empty;
 - documents a TTL expired, or a capped collection removed, stay gone;
 - a value an `update` or a backfill overwrote is not captured anywhere;
-- documents a `delete` removed are not captured anywhere.
+- documents a `delete` removed are not captured anywhere;
+- state only the server writes, such as an index's `prepareUnique` flag that
+  the up file cleared, stays cleared;
+- the indexes of a dropped time-series collection, which the provider does not
+  model, are not created again.
 
 A down file for a migration you wrote holds the compensating units you write,
 such as a `delete` of the documents an `insert` added. Ptah does not derive

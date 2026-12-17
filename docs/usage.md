@@ -41,8 +41,8 @@ Ptah keeps the shared pipeline: reading the schema source, the plan policy, the
 migration directory and the command surfaces. MongoDB has no SQL, so the
 provider neither reads nor writes SQL.
 
-The engine name is `mongodb`, with no aliases. A `mongodb://` or
-`mongodb+srv://` address names it, and so does `--provider-engine mongodb`.
+The engine name is `mongodb`, and `mongodb+srv` is its alias. A `mongodb://`
+or `mongodb+srv://` address names it, and so does `--provider-engine mongodb`.
 
 ## Install and select the provider
 
