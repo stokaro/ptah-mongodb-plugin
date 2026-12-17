@@ -14,23 +14,36 @@ import (
 	providerruntime "ptah.run/provider-sdk/runtime"
 
 	"github.com/stokaro/ptah-mongodb-plugin/internal/backend"
+	"github.com/stokaro/ptah-mongodb-plugin/internal/hclsource"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/model"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/testcheck"
+	"github.com/stokaro/ptah-mongodb-plugin/internal/values"
 )
 
-// requires is what this suite requires of the provider as a host. Ptah at
-// contract 26.7 also requires schema.render, units.execute and sql.analyze,
-// which a MongoDB provider does not offer; see the README.
-var requires = []string{provider.InspectFeature}
+// requires is what a host requires of every provider by default:
+// inspection, rendering and execution.
+var requires = []string{provider.InspectFeature, provider.RenderFeature, provider.ExecuteFeature}
 
 // conformanceConfig is the offline configuration of the suite: a value
-// normalization and a comparison, and an unreachable address whose
-// password is the suite's canary.
+// normalization, a rendering, a decoded HCL block, refusals of each, and an
+// unreachable address whose password is the suite's canary.
 func conformanceConfig(c *qt.C) conformance.Config {
 	c.Helper()
 	binary, digest := providerBinary(c)
 	users := model.Subject{Kind: model.KindCollection, Database: "app", Name: "users"}
 	desired := declaration{kind: model.KindCollection, name: "users", doc: `{"validator":{"$jsonSchema":{"required":["email"]}},"validationLevel":"moderate"}`}
+	create := model.Operation{Op: model.OpCreateCollection, Collection: "users", Body: ejson(c, `{"validationLevel":"moderate"}`)}
+	// The _id index is never dropped: Render refuses the operation, which a
+	// planner of this provider never writes.
+	dropID := operationChange(c, "0.0 dropIndex", model.Operation{Op: model.OpDropIndex, Collection: "users", Index: "x_1",
+		Expect: model.Expectation{UUID: make([]byte, 16), Key: ejson(c, `{"_id":{"$numberInt":"1"}}`)}})
+	refused, err := model.Operation{Op: model.OpDropIndex, Collection: "users", Index: model.IDIndexName,
+		Expect: model.Expectation{UUID: make([]byte, 16), Key: ejson(c, `{"_id":{"$numberInt":"1"}}`)}}.Payload()
+	c.Assert(err, qt.IsNil)
+	dropID.Object.Name = model.IDIndexName
+	dropID.GetNative().GetValue().GetValue().Owner.Name = model.IDIndexName
+	dropID.GetNative().GetValue().GetValue().Payload = refused
+	dropID.GetNative().GetValue().NormalizedOwner.Name = model.IDIndexName
 	return conformance.Config{
 		Target:            conformance.Executable(binary, digest),
 		ProviderID:        backend.ProviderID,
@@ -43,6 +56,10 @@ func conformanceConfig(c *qt.C) conformance.Config {
 			{Name: "normalize-refused", Refused: true, Request: &protocol.NormalizeValuesRequest{Engine: model.Engine, Values: []*protocol.ValueInput{{
 				Id: "users", Representation: protocol.ValueInput_DESIRED, Value: envelope(model.KindCollection, protocol.ValueInput_DESIRED, users.Reference(), []byte("not BSON")),
 			}}}},
+			{Name: "render", Request: &protocol.RenderRequest{Engine: model.Engine, Changes: []*protocol.Change{operationChange(c, "0.0 createCollection", create)}}},
+			{Name: "render-refused", Refused: true, Request: &protocol.RenderRequest{Engine: model.Engine, Changes: []*protocol.Change{dropID}}},
+			{Name: "decode", Request: decodeRequest(c, text("validator", `{"$jsonSchema": {"required": ["email"]}}`))},
+			{Name: "decode-refused", Refused: true, Request: decodeRequest(c, text("validator", `{"a": 1, "a": 2}`))},
 		},
 	}
 }
@@ -89,8 +106,8 @@ func TestOpenRefusedOfflineSubprocess(t *testing.T) {
 	}
 }
 
-// The provider refuses the handshake of a host that requires what Ptah at
-// contract 26.7 requires, before any session.
+// The provider refuses the handshake of a host that requires sql.analyze,
+// which a MongoDB provider does not offer, before any session.
 func TestHostRequiringSQLRefusesOfflineSubprocess(t *testing.T) {
 	c := testcheck.New(t)
 	binary, digest := providerBinary(c)
@@ -102,4 +119,44 @@ func TestHostRequiringSQLRefusesOfflineSubprocess(t *testing.T) {
 
 	c.Assert(err, qt.ErrorMatches, `provider negotiate failed \(FailedPrecondition\)`)
 	c.Assert(client, qt.IsNil)
+}
+
+// operationChange is a change whose native operation is o, as the planner
+// writes one.
+func operationChange(c *qt.C, id string, o model.Operation) *protocol.Change {
+	c.Helper()
+	subject := model.Subject{Kind: o.Op.Kind(), Name: o.Collection}
+	if o.Index != "" {
+		subject = model.Subject{Kind: model.KindIndex, Collection: o.Collection, Name: o.Index}
+	}
+	payload, err := o.Payload()
+	c.Assert(err, qt.IsNil)
+	value, err := values.Normalize(&protocol.ValueInput{Id: id, Representation: protocol.ValueInput_OPERATION,
+		Value: values.Envelope(backend.ProviderID, protocol.ValueInput_OPERATION, subject.Kind, subject, payload)})
+	c.Assert(err, qt.IsNil)
+	return &protocol.Change{Id: id, Object: subject.Reference(), Operation: &protocol.Change_Native{Native: &protocol.NativeOperation{Value: value, Role: protocol.NativeOperation_STATEMENT}}}
+}
+
+func text(key, value string) *protocol.SourceEntry {
+	return &protocol.SourceEntry{Key: key, Value: &protocol.SourceValue{Value: &protocol.SourceValue_Text{Text: value}}}
+}
+
+// decodeRequest is a decode request of one mongodb_collection block named
+// users that holds entries.
+func decodeRequest(c *qt.C, entries ...*protocol.SourceEntry) *protocol.DecodeSourceRequest {
+	c.Helper()
+	block := &protocol.SourceBlock{Type: hclsource.CollectionBlock, Labels: []*protocol.SourceLabel{{Value: "users"}}, Attributes: &protocol.SourceMapping{Entries: entries}}
+	line := uint32(1)
+	positioned(block, &line)
+	document := &protocol.SourceDocument{Id: "schema", Format: protocol.SourceDocument_HCL, File: "schema.hcl", ByteLength: 1 << 16}
+	for _, kind := range model.ObjectKinds {
+		document.Models = append(document.Models, model.Model(kind, protocol.ValueInput_DESIRED))
+	}
+	for _, claim := range hclsource.Claims() {
+		if claim.GetType() == hclsource.CollectionBlock {
+			document.Fragments = append(document.Fragments, &protocol.SourceFragment{Id: "users", Selector: claim.GetSelector(), HclBlock: claim, Span: block.GetSpan(),
+				Content: &protocol.SourceFragment_Block{Block: block}})
+		}
+	}
+	return &protocol.DecodeSourceRequest{Engine: model.Engine, TargetFeatures: sourceFeatures, Documents: []*protocol.SourceDocument{document}}
 }

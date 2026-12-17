@@ -3,37 +3,102 @@
 package integration_test
 
 import (
+	"strconv"
 	"testing"
 
 	qt "github.com/frankban/quicktest"
+	"go.mongodb.org/mongo-driver/v2/bson"
 	"ptah.run/provider-sdk/conformance"
+	protocol "ptah.run/provider-sdk/protocol/experimental"
 
+	"github.com/stokaro/ptah-mongodb-plugin/internal/backend"
+	"github.com/stokaro/ptah-mongodb-plugin/internal/model"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/testcheck"
 )
 
+// render is a step that renders the native operations, one change each.
+func render(c *qt.C, operations ...model.Operation) conformance.Step {
+	c.Helper()
+	request := &protocol.RenderRequest{Engine: model.Engine}
+	for _, o := range operations {
+		request.Changes = append(request.Changes, operationChange(c, "0."+strconv.Itoa(len(request.Changes))+" "+string(o.Op), o))
+	}
+	return conformance.Step{Render: request}
+}
+
+// collectionUUID reads the UUID listCollections reports for name.
+func (s server) collectionUUID(c *qt.C, database, name string) []byte {
+	c.Helper()
+	reply, err := s.run(c, database, bson.D{{Key: "listCollections", Value: 1}, {Key: "filter", Value: bson.D{{Key: "name", Value: name}}}})
+	c.Assert(err, qt.IsNil)
+	batch, err := reply.Lookup("cursor", "firstBatch").Array().Values()
+	c.Assert(err, qt.IsNil)
+	c.Assert(batch, qt.HasLen, 1)
+	_, uuid := batch[0].Document().Lookup("info", "uuid").Binary()
+	return uuid
+}
+
 // The live part of the SDK's conformance suite: sessions opened and closed,
 // a provider restarted between sessions, two inspections of an unchanged
-// database that agree, and a login with the canary as its password. The
-// provider executes nothing, so the checks of changes, locks and
-// transactions do not apply.
+// database that agree, a login with the canary as its password, changes
+// applied and reverted, and a unit the server refuses. The provider holds
+// no lock and runs no transaction, so those checks do not apply.
 func TestConformanceLive(t *testing.T) {
 	c := testcheck.New(t)
 	server := liveServer(c)
 	database, address := server.freshDatabase(c)
-	server.must(c, database, declaration{kind: "ptah.run/mongodb/collection", name: "users", doc: `{"validator":{"a":{"$exists":true}}}`}.command(c))
+	// collMod writes validationLevel and validationAction into the options
+	// when it sets a validator, so the collection states them from the
+	// start and the revert reads back as the start.
+	server.must(c, database, declaration{kind: model.KindCollection, name: "users",
+		doc: `{"validator":{"a":{"$exists":true}},"validationLevel":"strict","validationAction":"error"}`}.command(c))
+	uuid := server.collectionUUID(c, database, "users")
+	expect := model.Expectation{UUID: uuid}
+	key := ejson(c, `{"a":{"$numberInt":"1"}}`)
+	a, b := ejson(c, `{"validator":{"a":{"$exists":true}}}`), ejson(c, `{"validator":{"b":{"$exists":true}}}`)
+	stale := render(c, model.Operation{Op: model.OpModifyCollection, Collection: "users", Body: b, Was: a, Expect: model.Expectation{UUID: make([]byte, 16)}})
+	refused, err := backend.New().Render(c.Context(), stale.Render)
+	c.Assert(err, qt.IsNil)
 	config := conformanceConfig(c)
 	config.CredentialAddress = server.addressWithLogin(c, database, "conformance", conformance.Canary)
-	config.Live = &conformance.Live{Address: address}
+	config.Live = &conformance.Live{
+		Address: address,
+		Changes: []conformance.Change{
+			{
+				Name:   "index",
+				Apply:  render(c, model.Operation{Op: model.OpCreateIndex, Collection: "users", Index: "a_1", Body: ejson(c, `{"key":{"a":{"$numberInt":"1"}},"name":"a_1"}`), Expect: expect}),
+				Revert: render(c, model.Operation{Op: model.OpDropIndex, Collection: "users", Index: "a_1", Expect: model.Expectation{UUID: uuid, Key: key}}),
+			},
+			{
+				Name:   "validator",
+				Apply:  render(c, model.Operation{Op: model.OpModifyCollection, Collection: "users", Body: b, Was: a, Expect: expect}),
+				Revert: render(c, model.Operation{Op: model.OpModifyCollection, Collection: "users", Body: a, Was: b, Expect: expect}),
+			},
+		},
+		Refused: refused.GetUnits(),
+	}
 
 	report, err := conformance.Check(c.Context(), config)
 
 	c.Assert(err, qt.IsNil)
 	c.Assert(report.Err(), qt.IsNil)
-	statuses := make(map[string]conformance.Status, len(report.Results))
+	c.Assert(notApplicable(report), qt.DeepEquals, []string{
+		"models.recorded: the configuration records no model identity",
+		"migrations.formats: no engine declares a migration format",
+		"live.locks: the engine does not offer sessions.locks",
+		"live.transactions: the engine does not offer sessions.transactions",
+		"live.calls: the configuration has no session-bound call",
+	})
+}
+
+// notApplicable lists the checks of a report that did not apply, with the
+// suite's reason.
+func notApplicable(report *conformance.Report) []string {
+	var out []string
 	for _, result := range report.Results {
-		statuses[result.ID] = result.Status
+		if result.Status == conformance.NotApplicable {
+			out = append(out, result.ID+": "+result.Detail)
+		}
 	}
-	for _, id := range []string{"live.open", "live.close", "live.sessions", "live.restart", "live.inspect", "live.credentials"} {
-		c.Assert(statuses[id], qt.Equals, conformance.Passed, qt.Commentf("%s", id))
-	}
+	return out
 }

@@ -42,7 +42,7 @@ func TestValidationSettingsLive(t *testing.T) {
 	session := openSession(c, client, address)
 
 	current, schema := currentState(c, client, session)
-	changes := compareModels(c, client, desiredState(c, client, database, acceptedByLine[server.line]), current)
+	changes := compareModels(c, client, database, desiredState(c, client, database, acceptedByLine[server.line]), current)
 
 	c.Assert(changes, qt.DeepEquals, []string(nil))
 	c.Assert(subjects(c, schema), qt.HasLen, 2*len(acceptedByLine[server.line]))

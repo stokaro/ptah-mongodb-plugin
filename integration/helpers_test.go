@@ -116,6 +116,56 @@ func (s server) must(c *qt.C, database string, command bson.D) {
 	c.Assert(err, qt.IsNil, qt.Commentf("%v", command))
 }
 
+// insert inserts documents, a canonical Extended JSON array, into
+// collection.
+func (s server) insert(c *qt.C, database, collection, documents string) {
+	c.Helper()
+	wrapped := ejson(c, `{"documents":`+documents+`}`)
+	s.must(c, database, bson.D{{Key: "insert", Value: collection}, {Key: "documents", Value: wrapped.Lookup("documents")}})
+}
+
+// settledIndexes returns the names of collection's indexes once no
+// createIndexes on it is in progress, reading $currentOp every 200 ms for at
+// most limit. listIndexes lists an index from the start of its build, and
+// on a standalone server its build information does not tell a finished
+// build apart (8.0.40, 9.0.9); $currentOp lists the build until it ends.
+func (s server) settledIndexes(c *qt.C, database, collection string, limit time.Duration) []string {
+	c.Helper()
+	builds := bson.D{
+		{Key: "aggregate", Value: 1},
+		{Key: "pipeline", Value: bson.A{
+			bson.D{{Key: "$currentOp", Value: bson.D{{Key: "allUsers", Value: true}, {Key: "idleConnections", Value: false}}}},
+			bson.D{{Key: "$match", Value: bson.D{{Key: "ns", Value: database + "." + collection}, {Key: "command.createIndexes", Value: bson.D{{Key: "$exists", Value: true}}}}}},
+		}},
+		{Key: "cursor", Value: bson.D{}},
+	}
+	for deadline := time.Now().Add(limit); time.Now().Before(deadline); time.Sleep(200 * time.Millisecond) {
+		reply, err := s.run(c, "admin", builds)
+		c.Assert(err, qt.IsNil)
+		running, err := reply.Lookup("cursor", "firstBatch").Array().Values()
+		c.Assert(err, qt.IsNil)
+		if len(running) == 0 {
+			return s.indexNames(c, database, collection)
+		}
+	}
+	c.Fatalf("an index build on %s is still in progress after %s", collection, limit)
+	return nil
+}
+
+// indexNames returns the names listIndexes reports for collection.
+func (s server) indexNames(c *qt.C, database, collection string) []string {
+	c.Helper()
+	reply, err := s.run(c, database, bson.D{{Key: "listIndexes", Value: collection}})
+	c.Assert(err, qt.IsNil)
+	batch, err := reply.Lookup("cursor", "firstBatch").Array().Values()
+	c.Assert(err, qt.IsNil)
+	var names []string
+	for _, index := range batch {
+		names = append(names, index.Document().Lookup("name").StringValue())
+	}
+	return names
+}
+
 // featureCompatibility reads the server's featureCompatibilityVersion.
 func (s server) featureCompatibility(c *qt.C) string {
 	c.Helper()
@@ -225,7 +275,9 @@ func envelope(kind string, representation protocol.ValueInput_Representation, ow
 
 // normalize sends envelopes through the provider's NormalizeValues as one
 // batch of representation and returns them as comparison records, the way
-// a host builds them.
+// a host builds them: subjects are local, since a declared object names no
+// database and the comparison binds an observed one to the database it was
+// read in through its owner.
 func normalize(c *qt.C, client *providerruntime.Client, representation protocol.ValueInput_Representation, envelopes []*protocol.Envelope) []*protocol.ComparisonRecord {
 	c.Helper()
 	request := &protocol.NormalizeValuesRequest{Engine: model.Engine}
@@ -238,18 +290,21 @@ func normalize(c *qt.C, client *providerruntime.Client, representation protocol.
 	for _, value := range result.GetValues() {
 		subject, err := model.ParseReference(value.GetNormalizedOwner())
 		c.Assert(err, qt.IsNil)
-		records = append(records, &protocol.ComparisonRecord{Subject: subject.Identity(), Kind: subject.Kind, Value: value})
+		records = append(records, &protocol.ComparisonRecord{Subject: subject.Local().Identity(), Kind: subject.Kind, Value: value})
 	}
+	slices.SortFunc(records, func(a, b *protocol.ComparisonRecord) int {
+		return provider.CompareIdentities(a.GetSubject(), b.GetSubject())
+	})
 	return records
 }
 
 // desiredState is the declarations as the desired side of a comparison, with
-// knowledge of the whole database.
+// knowledge of the whole database. A declaration names no database.
 func desiredState(c *qt.C, client *providerruntime.Client, database string, declarations []declaration) *protocol.ComparisonState {
 	c.Helper()
 	var envelopes []*protocol.Envelope
 	for _, d := range declarations {
-		envelopes = append(envelopes, envelope(d.kind, protocol.ValueInput_DESIRED, d.subject(database).Reference(), d.payload(c)))
+		envelopes = append(envelopes, envelope(d.kind, protocol.ValueInput_DESIRED, d.subject("").Reference(), d.payload(c)))
 	}
 	coverage := &protocol.ComparisonCoverage{}
 	for _, kind := range model.ObjectKinds {
@@ -301,15 +356,15 @@ func part(component *protocol.NamespaceComponent) *protocol.ComparisonPart {
 	return &protocol.ComparisonPart{Source: component.GetSource(), Normalized: component.GetNormalized()}
 }
 
-// compareModels compares desired with current through the provider and
-// renders each change as "action kind collection/name [fields]" and each
-// undecided entry as "undecided kind collection/name: reason".
-func compareModels(c *qt.C, client *providerruntime.Client, desired, current *protocol.ComparisonState) []string {
+// compareModels compares desired with current in database through the
+// provider and renders each change as "action kind collection/name
+// [fields]" and each undecided entry as "undecided kind collection/name:
+// reason".
+func compareModels(c *qt.C, client *providerruntime.Client, database string, desired, current *protocol.ComparisonState) []string {
 	c.Helper()
 	result, err := client.CompareModels(c.Context(), &protocol.CompareModelsRequest{
-		Engine: model.Engine, ComparisonId: backend.ComparisonID, Kinds: model.ObjectKinds,
-		Identifiers: &protocol.ComparisonIdentifiers{Rules: backend.Description().GetEngines()[0].GetIdentifiers()},
-		Desired:     desired, Current: current,
+		Engine: model.Engine, ComparisonId: backend.ComparisonID, Kinds: model.ObjectKinds, Identifiers: identifiers(),
+		DatabasePath: database, Desired: desired, Current: current,
 	})
 	c.Assert(err, qt.IsNil)
 	var out []string

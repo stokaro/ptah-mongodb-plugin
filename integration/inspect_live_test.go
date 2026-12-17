@@ -74,7 +74,7 @@ func TestInspectRoundTripLive(t *testing.T) {
 	before := catalog(c, server, database)
 
 	current, schema := currentState(c, client, session)
-	changes := compareModels(c, client, desiredState(c, client, database, roundTrip), current)
+	changes := compareModels(c, client, database, desiredState(c, client, database, roundTrip), current)
 
 	c.Assert(changes, qt.DeepEquals, []string(nil))
 	c.Assert(schema.GetComplete(), qt.IsTrue)

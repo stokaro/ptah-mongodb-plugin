@@ -50,7 +50,7 @@ func TestDifferencesLive(t *testing.T) {
 	session := openSession(c, client, address)
 
 	current, _ := currentState(c, client, session)
-	changes := compareModels(c, client, desiredState(c, client, database, declared), current)
+	changes := compareModels(c, client, database, desiredState(c, client, database, declared), current)
 
 	c.Assert(changes, qt.DeepEquals, []string{
 		"modify collection fixed [size]",
@@ -60,7 +60,7 @@ func TestDifferencesLive(t *testing.T) {
 		"modify view active [pipeline]",
 		"create index missing/k_1",
 		"modify index users/at_1 [expireAfterSeconds]",
-		"replace index users/email_1 [unique]",
+		"modify index users/email_1 [unique]",
 		"drop index users/old_1",
 		"modify index users/seen_1 [hidden]",
 	})

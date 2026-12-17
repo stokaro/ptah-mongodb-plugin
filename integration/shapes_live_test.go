@@ -53,7 +53,7 @@ func TestShapesRoundTripLive(t *testing.T) {
 	session := openSession(c, client, address)
 
 	current, schema := currentState(c, client, session)
-	changes := compareModels(c, client, desiredState(c, client, database, shapes), current)
+	changes := compareModels(c, client, database, desiredState(c, client, database, shapes), current)
 
 	c.Assert(changes, qt.DeepEquals, []string(nil))
 	c.Assert(subjects(c, schema), qt.DeepEquals, merged([]string{
