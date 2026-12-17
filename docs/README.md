@@ -11,16 +11,28 @@ page installs and selects this provider.
 
 | Topic | Where |
 | --- | --- |
+| The refusal without the provider, installing and checking it, a first schema apply | [Get started with the MongoDB provider](getting-started.md) |
+| Taking an inventory of a database and managing a subset of it | [Adopt an existing MongoDB database](adopt-an-existing-database.md) |
+| A first generated migration file and an authored document operation | [Write a first MongoDB migration](first-migration.md) |
+| Adding a required field to documents a collection holds, a validator rollout | [Change a field with expand, backfill and contract](expand-backfill-contract.md) |
+| The risks of unique, TTL, replaced, hidden and dropped indexes | [Change MongoDB indexes safely](index-changes.md) |
+| An `UNKNOWN` unit, its checkpoint, repair, the history and transactions | [Recover a stopped MongoDB migration](recover-a-stopped-migration.md) |
 | Installing the provider, connection addresses, sessions, privileges, the lock and the history collections, recovery | [Using the MongoDB provider with Ptah](usage.md) |
 | The HCL blocks, Extended JSON documents, index keys, what a schema owns, absent objects, renames, the target database and export | [Declaring MongoDB objects](declarations.md) |
 | Planned operations and their effects, the migration file format, outcomes and down migrations | [Migrations on MongoDB](migrations.md) |
 | The document operations a migration file runs, their bounds, preconditions, checkpoints and backfills | [MongoDB document operations](document-operations.md) |
 | What MongoDB refuses, what the provider does not implement, and the support level of each server line | [What the MongoDB provider refuses](limitations.md) |
+| The MongoDB commands each workflow sends | [MongoDB commands per workflow](performance.md) |
 | Releases, platforms and the minimum contract | [Releases](../README.md#releases) |
 | Building the provider and running its tests | [Build and test](../README.md#build-and-test) |
 
 The provider's live tests run MongoDB 8.0 and 9.0, each as a standalone server
-and as a single-node replica set. The release lines the provider declares are
+and as a single-node replica set. The guides among these pages are runnable:
+each marks its commands, files and expected output with a
+`<!-- guide: ... -->` comment above the block, and `TestHostGuides` follows
+them against those servers, so a guide whose commands stop working fails CI.
+A block a guide shows and does not run carries `illustration` after its
+language. The release lines the provider declares are
 published in each release's `release-lines.json`; Ptah's support matrix lists
 only the engines Ptah builds in.
 

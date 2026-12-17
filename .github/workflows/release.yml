@@ -11,6 +11,8 @@ on:
       - "cmd/**"
       - "go.mod"
       - "go.sum"
+      - "scripts/download-ptah.sh"
+      - "scripts/resolve-host.sh"
 
 permissions:
   contents: read
@@ -53,7 +55,7 @@ jobs:
             -ldflags "-s -w -X github.com/stokaro/ptah-mongodb-plugin/internal/buildversion.linked=$version" \
             -o bin/ptah-plugin-mongodb ./cmd/ptah-plugin-mongodb
 
-      # The suite's default -require is what Ptah at contract 26.8 requires of
+      # The suite's default -require is what Ptah at contract 26.9 requires of
       # every provider: schema.inspect, schema.render and units.execute.
       # conformance/fixtures.json holds the offline calls the suite sends,
       # each answered or refused as it states, and the model identities of
@@ -80,6 +82,9 @@ jobs:
           version: v2.18.3
           args: check
 
+      # GoReleaser runs syft to write the SBOM of each archive.
+      - uses: anchore/sbom-action/download-syft@v0.24.4
+
       - name: Build snapshot artifacts
         uses: goreleaser/goreleaser-action@v7
         with:
@@ -91,23 +96,186 @@ jobs:
         run: |
           set -euo pipefail
           cd dist
-          # Six archives and two documents. The documents are written outside
-          # dist, so they are checked from copies.
-          test "$(wc -l < checksums.txt)" -eq 8
+          # Six archives, the SBOM of each, and two documents. The documents
+          # are written outside dist, so they are checked from copies.
+          test "$(wc -l < checksums.txt)" -eq 14
           cp ../.release/release-lines.json ../.release/ptah-provider.json .
           sha256sum -c checksums.txt
-          # ptah-provider.json names exactly the archives GoReleaser wrote.
+          # ptah-provider.json names exactly the archives GoReleaser wrote,
+          # and each has its SBOM.
           diff <(jq -r '.artifacts[].archive' ptah-provider.json | sort) \
-            <(ls ptah-plugin-mongodb_*.tar.gz ptah-plugin-mongodb_*.zip | sort)
+            <(printf '%s\n' ptah-plugin-mongodb_*.tar.gz ptah-plugin-mongodb_*.zip | sort)
+          diff <(jq -r '.artifacts[].archive + ".sbom.json"' ptah-provider.json | sort) \
+            <(printf '%s\n' ptah-plugin-mongodb_*.sbom.json | sort)
+
+  # The Ptah release the tests below install with: the newest published one
+  # that speaks the provider contract this provider needs. A tag fails here
+  # when none does, since no released Ptah could install the release; a pull
+  # request skips the install gate instead.
+  ptah:
+    name: select Ptah
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    outputs:
+      ref: ${{ steps.host.outputs.ref }}
+      skip: ${{ steps.host.outputs.skip }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Select the Ptah release
+        id: host
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GOWORK: "off"
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == push ]]; then
+            scripts/resolve-host.sh release --required
+          else
+            scripts/resolve-host.sh release
+          fi
+
+  # The gate before publishing: the released Ptah installs the archives
+  # GoReleaser builds from this commit, as it installs a published release.
+  # The snapshot is served from a mirror of GitHub's release download layout,
+  # which ptah providers install reads through --download-base-url. Then the
+  # provider runs a schema apply and every guide of docs/ against MongoDB.
+  install-gate:
+    name: install gate (mongo:${{ matrix.line }})
+    needs: ptah
+    if: needs.ptah.outputs.skip != 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        line: ['8.0', '9.0']
+    env:
+      GOWORK: "off"
+    services:
+      mongodb:
+        image: mongo:${{ matrix.line }}
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping: 1}).ok'"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - uses: anchore/sbom-action/download-syft@v0.24.4
+
+      - name: Build snapshot artifacts
+        uses: goreleaser/goreleaser-action@v7
+        with:
+          distribution: goreleaser
+          version: v2.18.3
+          args: release --snapshot --clean
+
+      - name: Download the released Ptah
+        id: download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.ptah.outputs.ref }}
+        run: |
+          set -euo pipefail
+          bin=$(scripts/download-ptah.sh "$TAG" "$RUNNER_TEMP/ptah")
+          printf 'bin=%s\n' "$bin" >>"$GITHUB_OUTPUT"
+
+      - name: Serve the snapshot as a release
+        id: mirror
+        run: |
+          set -euo pipefail
+          version=$(jq -r .version dist/metadata.json)
+          dir="$RUNNER_TEMP/mirror/stokaro/ptah-mongodb-plugin/releases/download/v$version"
+          mkdir -p "$dir"
+          cp dist/checksums.txt dist/*.tar.gz dist/*.zip dist/*.sbom.json \
+            .release/ptah-provider.json .release/release-lines.json "$dir/"
+          nohup python3 -m http.server 18080 --bind 127.0.0.1 --directory "$RUNNER_TEMP/mirror" \
+            >"$RUNNER_TEMP/mirror.log" 2>&1 &
+          checksums="http://127.0.0.1:18080/stokaro/ptah-mongodb-plugin/releases/download/v$version/checksums.txt"
+          for _ in $(seq 1 50); do
+            curl -fsS -o /dev/null "$checksums" && break
+            sleep 0.2
+          done
+          curl -fsS -o /dev/null "$checksums"
+          printf 'version=%s\nbase=http://127.0.0.1:18080\n' "$version" >>"$GITHUB_OUTPUT"
+
+      - name: Install the snapshot fresh and apply a schema
+        env:
+          PTAH: ${{ steps.download.outputs.bin }}
+          VERSION: ${{ steps.mirror.outputs.version }}
+          BASE: ${{ steps.mirror.outputs.base }}
+        run: |
+          set -euo pipefail
+          export HOME="$RUNNER_TEMP/fresh-home"
+          unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME
+          mkdir -p "$HOME/work"
+          cd "$HOME/work"
+          "$PTAH" providers install mongodb --version "$VERSION" --download-base-url "$BASE"
+          "$PTAH" providers check --provider-engine mongodb
+          cat >schema.hcl <<'HCL'
+          mongodb_collection "users" {
+            validator = <<-EOT
+              {"$jsonSchema": {"bsonType": "object", "required": ["email"]}}
+            EOT
+          }
+
+          mongodb_index "email_1" {
+            collection = "users"
+            unique     = true
+
+            key {
+              path = "email"
+              kind = "ascending"
+            }
+          }
+          HCL
+          address=mongodb://127.0.0.1:27017/ptah_install_gate
+          "$PTAH" schema apply --db-url "$address" --schema-file schema.hcl --tx-mode none --auto-approve
+          "$PTAH" schema apply --db-url "$address" --schema-file schema.hcl --tx-mode none --dry-run | tee plan.txt
+          grep -q 'Schema is synced' plan.txt
+
+      - name: Run the guides with the released Ptah
+        env:
+          PTAH_HOST_TEST_BIN: ${{ steps.download.outputs.bin }}
+          PTAH_HOST_TEST_REF: ${{ needs.ptah.outputs.ref }}
+          PTAH_GUIDE_TEST_INSTALL_VERSION: ${{ steps.mirror.outputs.version }}
+          PTAH_GUIDE_TEST_INSTALL_BASE: ${{ steps.mirror.outputs.base }}
+          PTAH_GUIDE_TEST_MONGOSH: docker run --rm --network host --entrypoint mongosh mongo:${{ matrix.line }}
+          PTAH_MONGODB_TEST_URI: mongodb://127.0.0.1:27017/
+          PTAH_MONGODB_TEST_LINE: ${{ matrix.line }}
+          PTAH_MONGODB_TEST_TOPOLOGY: standalone
+          PTAH_MONGODB_TEST_AUTH: none
+        run: sh scripts/run-live-tests.sh -run '^TestHostGuides$'
 
   release:
     name: release
+    needs: install-gate
     if: github.event_name == 'push'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
       actions: read
+      attestations: write
       contents: write
+      id-token: write
     env:
       GOWORK: "off"
     steps:
@@ -169,7 +337,7 @@ jobs:
             -ldflags "-s -w -X github.com/stokaro/ptah-mongodb-plugin/internal/buildversion.linked=$version" \
             -o bin/ptah-plugin-mongodb ./cmd/ptah-plugin-mongodb
 
-      # The suite's default -require is what Ptah at contract 26.8 requires of
+      # The suite's default -require is what Ptah at contract 26.9 requires of
       # every provider: schema.inspect, schema.render and units.execute.
       # conformance/fixtures.json holds the offline calls the suite sends,
       # each answered or refused as it states, and the model identities of
@@ -189,6 +357,8 @@ jobs:
           PTAH_MONGODB_PROVIDER_BIN: ${{ github.workspace }}/bin/ptah-plugin-mongodb
         run: go test -tags integration ./integration -run 'OfflineSubprocess' -count=1 -v -timeout 20m
 
+      - uses: anchore/sbom-action/download-syft@v0.24.4
+
       - name: Run GoReleaser
         uses: goreleaser/goreleaser-action@v7
         with:
@@ -198,33 +368,126 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
 
-  # A fresh installed-package check: the newest Ptah release installs the
-  # release this run published into an empty home, verifying the archive
-  # against the release's checksums.txt, and starts it to verify its identity
-  # and protocol. It runs after the publish, since it reads the published
-  # release; a failure says the release is not installable as the docs say.
+      # A signed build provenance attestation for every file checksums.txt
+      # lists: the archives, their SBOMs and the two documents.
+      # `gh attestation verify <file> --repo stokaro/ptah-mongodb-plugin`
+      # checks one.
+      - name: Attest the build provenance of the release assets
+        uses: actions/attest-build-provenance@v4
+        with:
+          subject-checksums: dist/checksums.txt
+
+  # A fresh installed-package check on every platform the release carries:
+  # the selected Ptah release installs the published release from GitHub
+  # into an empty cache, verifying the archive against the release's
+  # checksums.txt, and starts the provider to verify its identity and
+  # protocol. It reads the published release, so it runs after the publish;
+  # a failure says the release is not installable as the docs say.
   fresh-install:
-    name: fresh install
-    needs: release
+    name: fresh install (${{ matrix.os }}/${{ matrix.arch }})
+    needs: [ptah, release]
     if: github.event_name == 'push'
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: linux, arch: amd64, runner: ubuntu-24.04 }
+          - { os: linux, arch: arm64, runner: ubuntu-24.04-arm }
+          - { os: darwin, arch: arm64, runner: macos-15 }
+          - { os: darwin, arch: amd64, runner: macos-15-intel }
+          - { os: windows, arch: amd64, runner: windows-2025 }
+          - { os: windows, arch: arm64, runner: windows-11-arm }
+    defaults:
+      run:
+        shell: bash
     steps:
-      - name: Download the newest Ptah release
+      - uses: actions/checkout@v7
+
+      - name: Download the released Ptah
+        id: download
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.ptah.outputs.ref }}
+          PTAH_DOWNLOAD_OS: ${{ matrix.os }}
+          PTAH_DOWNLOAD_ARCH: ${{ matrix.arch }}
         run: |
           set -euo pipefail
-          mkdir -p "$RUNNER_TEMP/ptah"
-          gh release download --repo stokaro/ptah --pattern 'ptah_*_linux_amd64.tar.gz' --dir "$RUNNER_TEMP/ptah"
-          tar -xzf "$RUNNER_TEMP"/ptah/ptah_*_linux_amd64.tar.gz -C "$RUNNER_TEMP/ptah"
-          "$RUNNER_TEMP/ptah/ptah" version
+          bin=$(scripts/download-ptah.sh "$TAG" "$RUNNER_TEMP/ptah")
+          printf 'bin=%s\n' "$bin" >>"$GITHUB_OUTPUT"
 
+      # The provider store is under the user cache directory: XDG_CACHE_HOME
+      # or ~/.cache on Linux, ~/Library/Caches on macOS and LOCALAPPDATA on
+      # Windows. Each points into an empty directory here.
       - name: Install this release fresh and verify it
+        env:
+          PTAH: ${{ steps.download.outputs.bin }}
+          WANT: ${{ matrix.os }}/${{ matrix.arch }}
         run: |
           set -euo pipefail
-          export HOME="$RUNNER_TEMP/fresh-home"
-          unset XDG_CONFIG_HOME XDG_CACHE_HOME XDG_DATA_HOME
-          mkdir -p "$HOME"
-          "$RUNNER_TEMP/ptah/ptah" providers install mongodb --version "${GITHUB_REF_NAME#v}"
-          "$RUNNER_TEMP/ptah/ptah" providers check --provider-engine mongodb
+          fresh="$RUNNER_TEMP/fresh"
+          mkdir -p "$fresh/home" "$fresh/cache" "$fresh/config" "$fresh/local" "$fresh/roaming"
+          export HOME="$fresh/home" XDG_CACHE_HOME="$fresh/cache" XDG_CONFIG_HOME="$fresh/config"
+          export LOCALAPPDATA="$fresh/local" APPDATA="$fresh/roaming"
+          "$PTAH" providers install mongodb --version "${GITHUB_REF_NAME#v}" | tee install.txt
+          grep -q "^Installed github.com/stokaro/ptah-mongodb-plugin ${GITHUB_REF_NAME#v} for $WANT (mongodb)" install.txt
+          "$PTAH" providers check --provider-engine mongodb
+
+  # The guides, after the publish: each installs the published release from
+  # GitHub with the selected Ptah, as a reader does, and runs against
+  # MongoDB. Service containers run on Linux runners only.
+  fresh-install-guides:
+    name: fresh install guides (mongo:${{ matrix.line }})
+    needs: [ptah, release]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        line: ['8.0', '9.0']
+    env:
+      GOWORK: "off"
+    services:
+      mongodb:
+        image: mongo:${{ matrix.line }}
+        ports:
+          - 27017:27017
+        options: >-
+          --health-cmd "mongosh --quiet --eval 'db.runCommand({ping: 1}).ok'"
+          --health-interval 2s
+          --health-timeout 5s
+          --health-retries 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+          cache-dependency-path: go.sum
+
+      - name: Download the released Ptah
+        id: download
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.ptah.outputs.ref }}
+        run: |
+          set -euo pipefail
+          bin=$(scripts/download-ptah.sh "$TAG" "$RUNNER_TEMP/ptah")
+          printf 'bin=%s\n' "$bin" >>"$GITHUB_OUTPUT"
+
+      - name: Run the guides against the published release
+        env:
+          PTAH_HOST_TEST_BIN: ${{ steps.download.outputs.bin }}
+          PTAH_HOST_TEST_REF: ${{ needs.ptah.outputs.ref }}
+          PTAH_GUIDE_TEST_MONGOSH: docker run --rm --network host --entrypoint mongosh mongo:${{ matrix.line }}
+          PTAH_MONGODB_TEST_URI: mongodb://127.0.0.1:27017/
+          PTAH_MONGODB_TEST_LINE: ${{ matrix.line }}
+          PTAH_MONGODB_TEST_TOPOLOGY: standalone
+          PTAH_MONGODB_TEST_AUTH: none
+        run: |
+          set -euo pipefail
+          export PTAH_GUIDE_TEST_INSTALL_VERSION="${GITHUB_REF_NAME#v}"
+          sh scripts/run-live-tests.sh -run '^TestHostGuides$'

@@ -26,10 +26,20 @@ docs.ptah.run with Ptah's own pages:
 
 | Page | Answers |
 | --- | --- |
+| [Get started with the MongoDB provider](docs/getting-started.md) | the refusal without the provider and its setup link, installing and checking the provider, a first schema apply |
+| [Adopt an existing MongoDB database](docs/adopt-an-existing-database.md) | the inventory with `ptah schema inspect`, export to HCL, managing a subset, a rename |
+| [Write a first MongoDB migration](docs/first-migration.md) | a generated `mongodb.json` file, an authored document operation, hashing and running the directory |
+| [Change a field with expand, backfill and contract](docs/expand-backfill-contract.md) | schema changes against document changes, a validator rollout, a converging bounded backfill |
+| [Change MongoDB indexes safely](docs/index-changes.md) | a unique index on duplicates, TTL deletion, a key change, hiding and dropping an index |
+| [Recover a stopped MongoDB migration](docs/recover-a-stopped-migration.md) | an `UNKNOWN` unit, its checkpoint, `ptah migrations repair`, the history and transactions |
 | [Using the MongoDB provider with Ptah](docs/usage.md) | installing the provider, the address and `authSource`, sessions and reads, privileges by workflow, the lock and the history collections, recovering a stale lock or a unit with an unknown outcome |
 | [Declaring MongoDB objects](docs/declarations.md) | the `mongodb_collection`, `mongodb_index` and `mongodb_view` blocks, canonical Extended JSON documents, index keys, the target database, export |
 | [Migrations on MongoDB](docs/migrations.md) | planned operations and their effects, the `mongodb.json` file, document operations, outcomes, backfills, down migrations, the history document |
 | [What the MongoDB provider refuses](docs/limitations.md) | the disposition of each feature area, the changes MongoDB refuses and those the provider does not plan, the servers it does not change, support by release line |
+| [MongoDB commands per workflow](docs/performance.md) | the commands inspect, plan, apply and a backfill send, and what makes them grow |
+
+The guides are runnable: `TestHostGuides` follows each of them against a live
+server in CI, as [Build and test](#build-and-test) describes.
 
 ### Recovery
 
@@ -148,6 +158,27 @@ tests on both topologies of both lines. `.github/host-ref` stays while the
 host pull request from that branch is open; `.github/workflows/host-ref.yml`
 fails once none is, and the file has to go.
 
+`TestHostGuides` in `integration/host_guides_e2e_test.go` runs the guides in
+`docs/` the same way. It reads the blocks a page marks with a
+`<!-- guide: ... -->` comment, saves each file, runs each command under `sh`
+with `ptah` first on `PATH` and `MONGODB_URL` naming a fresh database, and
+checks the output the page shows; `internal/guide` documents the markers. Each
+guide starts with no provider installed, so its install step runs
+`ptah providers install mongodb`. The host has to carry the official catalog
+entry for `mongodb`. Three variables choose what the step installs and how a
+`mongosh` step runs:
+
+| Variable | Value |
+| --- | --- |
+| `PTAH_GUIDE_TEST_INSTALL_VERSION` | the release to install; alone, the step downloads it from GitHub |
+| `PTAH_GUIDE_TEST_INSTALL_BASE` | a mirror of GitHub's release download layout holding that version, passed as `--download-base-url` |
+| `PTAH_GUIDE_TEST_MONGOSH` | the command that runs `mongosh`, such as `docker run --rm --network host --entrypoint mongosh mongo:9.0`; a guide with a `mongosh` step fails without it |
+
+Without the first two, the test packs the provider it builds as a release of
+version `0.0.0-guide` and serves it itself, so the guides run before any
+release exists. `TestHostCommandCounts` counts the MongoDB commands each
+workflow sends, for [MongoDB commands per workflow](docs/performance.md).
+
 The integration tests that need no server run with `-run OfflineSubprocess`.
 `PTAH_MONGODB_PROVIDER_BIN` names a prebuilt provider for the integration
 tests; without it they build one.
@@ -156,12 +187,13 @@ tests; without it they build one.
 
 A tag that starts with `v` runs `.github/workflows/release.yml`, which
 publishes a GitHub release through GoReleaser (`.goreleaser.yaml`). Each
-release carries one archive per platform, `checksums.txt`,
-`release-lines.json`, and `ptah-provider.json`, which a host reads to choose
-the newest release whose minimum provider contract it meets:
+release carries one archive per platform, the SPDX SBOM of each archive,
+`checksums.txt`, `release-lines.json`, and `ptah-provider.json`, which a host
+reads to choose the newest release whose minimum provider contract it meets:
 
 ```text
 ptah-plugin-mongodb_<version>_<os>_<arch>.tar.gz   (.zip on Windows)
+ptah-plugin-mongodb_<version>_<os>_<arch>.tar.gz.sbom.json
 checksums.txt
 release-lines.json
 ptah-provider.json
@@ -169,7 +201,22 @@ ptah-provider.json
 
 `<version>` is the tag without the leading `v`. The platforms are linux,
 darwin and windows on amd64 and arm64. The binaries are built with
-`CGO_ENABLED=0` and `-trimpath`.
+`CGO_ENABLED=0` and `-trimpath`. Every file `checksums.txt` lists has a build
+provenance attestation, which `gh attestation verify <file> --repo
+stokaro/ptah-mongodb-plugin` checks.
+
+The workflow tests a release with the newest published Ptah that speaks the
+provider contract this provider needs, and fails when no Ptah release does,
+since no released Ptah could install it then. Before it publishes, that Ptah
+installs the archives GoReleaser built from the tagged commit, served from a
+mirror of GitHub's release download layout through
+`ptah providers install --download-base-url`, runs a schema apply, and
+follows every guide of `docs/`, against MongoDB 8.0 and 9.0. After the
+publish, it installs the release from GitHub into an empty cache on Linux,
+macOS and Windows on amd64 and arm64 and starts the provider with
+`ptah providers check`, and follows the guides again with the release from
+GitHub. A pull request that changes the release configuration runs the same
+gate before publishing when a qualifying Ptah release exists.
 
 ## License
 

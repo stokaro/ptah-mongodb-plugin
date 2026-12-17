@@ -4,6 +4,10 @@
 #   scripts/resolve-host.sh master    the head of Ptah's master branch
 #   scripts/resolve-host.sh release   the newest published Ptah release whose
 #                                     provider contract this provider can run on
+#   scripts/resolve-host.sh release --required
+#                                     the same, and fail when none qualifies:
+#                                     the release workflow tests a release only
+#                                     against a released Ptah that can run it
 #   scripts/resolve-host.sh ref       the host ref .github/host-ref names: its
 #                                     first line that is neither blank nor a
 #                                     comment; skip=true without the file
@@ -22,10 +26,19 @@
 # because someone asked for that host.
 #
 # Writes ref=<git ref> and skip=false to $GITHUB_OUTPUT, or skip=true when no
-# release qualifies yet or no .github/host-ref names a ref.
+# release qualifies yet or no .github/host-ref names a ref. With --required,
+# no qualifying release is an error rather than skip=true.
 set -euo pipefail
 
-mode=${1:?usage: resolve-host.sh master|release|ref|REF}
+usage='usage: resolve-host.sh master|release [--required]|ref|REF'
+mode=${1:?$usage}
+required=false
+if [[ $# -eq 2 && "$mode" == release && "$2" == --required ]]; then
+	required=true
+elif [[ $# -ne 1 ]]; then
+	printf '%s\n' "$usage" >&2
+	exit 2
+fi
 out=${GITHUB_OUTPUT:-/dev/stdout}
 
 if [[ "$mode" == ref ]]; then
@@ -106,5 +119,9 @@ while read -r tag; do
 	fi
 done <<<"$tags"
 
+if [[ "$required" == true ]]; then
+	printf '::error::No published Ptah release speaks contract %s.%s or a later minor of it, so no released Ptah can install this provider.\n' "$want_major" "$want_minor"
+	exit 1
+fi
 printf '::notice::No published Ptah release speaks contract %s.%s or a later minor of it; the release leg is skipped.\n' "$want_major" "$want_minor"
 printf 'skip=true\n' >>"$out"
