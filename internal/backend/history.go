@@ -204,8 +204,8 @@ func (p *Provider) MutateHistory(ctx context.Context, request *protocol.MutateHi
 		if !ok {
 			return result(protocol.HistoryResult_REFUSED, reasonNoTransaction)
 		}
-		if state.fenced != "" {
-			return result(protocol.HistoryResult_REFUSED, "the session runs nothing more: "+state.fenced)
+		if fenced := state.fence(); fenced != "" {
+			return result(protocol.HistoryResult_REFUSED, "the session runs nothing more: "+fenced)
 		}
 		view, err := transactionView(ctx, conn, tx, scope.GetTable())
 		if err != nil {

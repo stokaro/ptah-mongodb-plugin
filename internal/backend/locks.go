@@ -62,11 +62,11 @@ const (
 // expires: a lock is given back by ReleaseLock, by closing the session, or
 // by an operator.
 func (p *Provider) TryLock(ctx context.Context, request *protocol.LockRequest) (*protocol.LockResult, error) {
-	conn, state, err := p.open(request.GetScope().GetSessionId())
+	conn, state, err := p.openLocks(request.GetScope().GetSessionId())
 	if err != nil {
 		return nil, err
 	}
-	defer state.mu.Unlock()
+	defer state.lockMu.Unlock()
 	scope := request.GetScope()
 	if _, used := state.locks[scope.GetLockId()]; used {
 		return lockResult(request, protocol.LockResult_NOT_ACQUIRED, reasonLockUsed), nil
@@ -121,11 +121,11 @@ func lockDocument(name, token string) bson.D {
 // handle's token. A document that is gone or names another owner is LOST,
 // and a read that fails is UNKNOWN; either fences the session.
 func (p *Provider) CheckLock(ctx context.Context, request *protocol.LockRequest) (*protocol.LockResult, error) {
-	conn, state, err := p.open(request.GetScope().GetSessionId())
+	conn, state, err := p.openLocks(request.GetScope().GetSessionId())
 	if err != nil {
 		return nil, err
 	}
-	defer state.mu.Unlock()
+	defer state.lockMu.Unlock()
 	handle, known := state.locks[request.GetScope().GetLockId()]
 	if !known {
 		state.locks[request.GetScope().GetLockId()] = &lockHandle{name: request.GetScope().GetName(), state: lockFenced}
@@ -175,11 +175,11 @@ func owns(ctx context.Context, conn *connect.Conn, handle *lockHandle) (bool, er
 // operator removed its own. Releasing an ID the session never used fences
 // it against a late acquisition.
 func (p *Provider) ReleaseLock(ctx context.Context, request *protocol.LockRequest) (*protocol.LockResult, error) {
-	conn, state, err := p.open(request.GetScope().GetSessionId())
+	conn, state, err := p.openLocks(request.GetScope().GetSessionId())
 	if err != nil {
 		return nil, err
 	}
-	defer state.mu.Unlock()
+	defer state.lockMu.Unlock()
 	handle, known := state.locks[request.GetScope().GetLockId()]
 	if !known {
 		state.locks[request.GetScope().GetLockId()] = &lockHandle{name: request.GetScope().GetName(), state: lockFenced}
@@ -234,6 +234,8 @@ func (e *errFenced) Error() string { return e.reason }
 // before it executes a unit, writes history or commits. A lock that is gone
 // or names another owner, or a read that fails, fences the session.
 func checkLocks(ctx context.Context, conn *connect.Conn, state *runState) error {
+	state.lockMu.Lock()
+	defer state.lockMu.Unlock()
 	if state.fenced != "" {
 		return &errFenced{reason: "the session runs nothing more: " + state.fenced}
 	}

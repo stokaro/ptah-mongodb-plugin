@@ -3,6 +3,7 @@
 package integration_test
 
 import (
+	"context"
 	"crypto/rand"
 	"testing"
 
@@ -80,6 +81,39 @@ func TestLocks_Contention(t *testing.T) {
 	c.Assert(lockCall(c, b, provider.LockTry, sessionB, "b1").Outcome, qt.Equals, protocol.LockResult_NOT_ACQUIRED)
 	c.Assert(lockCall(c, b, provider.LockTry, sessionB, "b2"), qt.DeepEquals, acquired)
 	c.Assert(lockCall(c, a, provider.LockTry, sessionA, "a2"), qt.DeepEquals, busy)
+}
+
+// A host checks the lock it holds every second while a unit runs on the
+// same session, and takes a check that does not answer in time for a lost
+// lock. So a check answers while an execution of the session is in flight:
+// it finds the backfill still running and its record in place.
+func TestLocks_CheckedWhileExecuting(t *testing.T) {
+	c := testcheck.New(t)
+	server := liveServer(c)
+	database, address := server.freshDatabase(c)
+	server.insertNumbered(c, database, "items", 5000)
+	client := startMigrationProvider(c)
+	session := openSession(c, client, address)
+	c.Assert(lockCall(c, client, provider.LockTry, session, "a1"), qt.DeepEquals, acquired)
+	backfill := unit(c, client, `{"op": "backfill", "collection": "items", "filter": {"done": {"$exists": false}}, "update": {"$set": {"done": true}}, `+
+		`"batchSize": {"$numberInt": "1"}, "converges": true}`)
+	ctx, cancel := context.WithCancel(c.Context())
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		_, _ = execute(ctx, client, session, backfill)
+	}()
+	c.Cleanup(func() {
+		cancel()
+		<-finished
+	})
+	server.waitForBatches(c, database, 2)
+
+	checked := lockCall(c, client, provider.LockCheck, session, "a1")
+
+	c.Assert(checked, qt.DeepEquals, acquired)
+	c.Assert(server.count(c, database, model.CheckpointCollection, bson.D{}), qt.Equals, int64(1))
+	c.Assert(server.count(c, database, "items", bson.D{{Key: "done", Value: true}}) < 5000, qt.IsTrue)
 }
 
 // Closing the session that holds the lock releases it.

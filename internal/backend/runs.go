@@ -19,19 +19,33 @@ type runs struct {
 	states map[string]*runState
 }
 
-// runState is one session's state. Its mutex serializes the session's
-// transactions, history writes, locks and executions.
+// runState is one session's state. Its mutex mu serializes the session's
+// transactions, history writes and executions. The locks and the fence
+// have a mutex of their own, lockMu, because the host checks a lock it
+// holds while a unit of the same session runs and gives the lock up for
+// lost when the check does not answer in time: a lock call never waits for
+// an execution. A call that needs both takes mu first.
 type runState struct {
 	mu           sync.Mutex
 	transactions map[string]*transaction
-	locks        map[string]*lockHandle
+	// closed is set, under both mutexes, when the session closes; a call
+	// that waited for either then finds the session gone.
+	closed bool
+
+	lockMu sync.Mutex
+	locks  map[string]*lockHandle
 	// fenced is why the session runs nothing, writes no history and commits
 	// nothing more: it lost a lock it held, or could not confirm it still
 	// holds one. Empty while the session is not fenced.
 	fenced string
-	// closed is set when the session closes; a call that waited for the
-	// state then finds the session gone.
-	closed bool
+}
+
+// fence returns why the session runs nothing more, or "" while it is not
+// fenced.
+func (s *runState) fence() string {
+	s.lockMu.Lock()
+	defer s.lockMu.Unlock()
+	return s.fenced
 }
 
 // releaseTimeout bounds the release of a closing session's locks.
@@ -77,6 +91,8 @@ func (r *runs) close(ctx context.Context, id string, conn *connect.Conn) {
 	}
 	state.mu.Lock()
 	defer state.mu.Unlock()
+	state.lockMu.Lock()
+	defer state.lockMu.Unlock()
 	state.closed = true
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), releaseTimeout)
 	defer cancel()
@@ -87,17 +103,28 @@ func (r *runs) close(ctx context.Context, id string, conn *connect.Conn) {
 	}
 }
 
-// open returns the connection and the locked state of session id. The
-// caller unlocks the state.
+// open returns the connection and the state of session id with its mutex
+// mu locked. The caller unlocks it.
 func (p *Provider) open(id string) (*connect.Conn, *runState, error) {
+	return p.openWith(id, func(state *runState) *sync.Mutex { return &state.mu })
+}
+
+// openLocks returns the connection and the state of session id with its
+// lock mutex locked, so the call does not wait for an execution of the
+// session. The caller unlocks it.
+func (p *Provider) openLocks(id string) (*connect.Conn, *runState, error) {
+	return p.openWith(id, func(state *runState) *sync.Mutex { return &state.lockMu })
+}
+
+func (p *Provider) openWith(id string, mutex func(*runState) *sync.Mutex) (*connect.Conn, *runState, error) {
 	conn, err := p.session(id)
 	if err != nil {
 		return nil, nil, err
 	}
 	state := p.runs.get(id)
-	state.mu.Lock()
+	mutex(state).Lock()
 	if _, err := p.session(id); err != nil || state.closed {
-		state.mu.Unlock()
+		mutex(state).Unlock()
 		p.runs.drop(id, state)
 		return nil, nil, runtime.ErrorWithReason(codes.NotFound, "the session is not open")
 	}
