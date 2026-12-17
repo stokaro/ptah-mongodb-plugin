@@ -48,12 +48,15 @@ var changed = []declaration{
 	{kind: model.KindIndex, collection: "missing", name: "k_1", doc: `{"key":{"k":{"$numberInt":"1"}}}`},
 	{kind: model.KindView, name: "active", doc: `{"viewOn":"users","pipeline":[{"$match":{"active":false}}]}`},
 	{kind: model.KindView, name: "recent", doc: `{"viewOn":"missing","pipeline":[{"$unionWith":{"coll":"active","pipeline":[{"$limit":{"$numberInt":"5"}}]}}]}`},
+	gone(declaration{kind: model.KindCollection, name: "stale"}),
+	gone(declaration{kind: model.KindIndex, collection: "users", name: "email_1"}),
 }
 
 // A database the server holds is brought to another declaration through
 // collMod, index replacement and renames, a capped size lowered, views
 // changed and created, and a collection dropped, in an order the server
-// accepts; a second plan is empty. The renamed index keeps its key, so the
+// accepts; a second plan is empty. The objects the declaration leaves out
+// are still there, unchanged. The renamed index keeps its key, so the
 // old one is dropped before the new one is created (IndexOptionsConflict
 // otherwise, measured on 8.0.40 and 9.0.9).
 func TestChangeApplyLive(t *testing.T) {
@@ -80,7 +83,7 @@ func TestChangeApplyLive(t *testing.T) {
 		"10.1 createIndex ADDITIVE",
 		"11.0 modifyIndex BEHAVIORAL",
 	})
-	h.converged(c, changed)
+	h.converged(c, append(append([]declaration(nil), changed...), undeclared...))
 }
 
 // A collection with an index the declaration makes unique.
@@ -216,7 +219,7 @@ func TestStaleCollectionLive(t *testing.T) {
 		},
 		{
 			name:     "dropIndexes",
-			declared: staleHeld[:1],
+			declared: []declaration{staleHeld[0], gone(staleHeld[1])},
 			outcome: `NOT_APPLIED 0: dropIndex of index "old_1" on collection "users": the server refused the command (CollectionUUIDMismatch, 361): ` +
 				`the collection was dropped or replaced since the plan read it (CollectionUUIDMismatch); plan again`,
 		},

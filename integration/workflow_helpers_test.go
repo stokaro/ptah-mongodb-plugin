@@ -199,12 +199,52 @@ func (h host) apply(c *qt.C, declarations []declaration) []string {
 }
 
 // converged requires the database to hold exactly the declarations: a plan
-// against it has no step.
+// against it has no step, and the database holds no object they leave out,
+// which a plan leaves alone. The _id index comes with its collection.
 func (h host) converged(c *qt.C, declarations []declaration) {
 	c.Helper()
-	compared := h.compare(c, h.declared(c, declarations), h.inspected(c))
+	current := h.inspected(c)
+	compared := h.compare(c, h.declared(c, declarations), current)
 	c.Assert(compared.GetChanges(), qt.HasLen, 0, qt.Commentf("%v", compared.GetChanges()))
 	c.Assert(compared.GetUndecided(), qt.HasLen, 0, qt.Commentf("%v", compared.GetUndecided()))
+	var want []string
+	for _, d := range declarations {
+		if !d.absent {
+			want = append(want, label(d.subject("")))
+		}
+	}
+	slices.Sort(want)
+	c.Assert(inspectedObjects(c, current), qt.DeepEquals, want)
+}
+
+// inspectedObjects returns the label of every object an inspection recorded,
+// sorted, but the indexes the server makes with a collection and a plan
+// never acts on: the _id index, a clustered index and the index of a
+// time-series collection.
+func inspectedObjects(c *qt.C, state *protocol.ComparisonState) []string {
+	c.Helper()
+	subjects := make([]model.Subject, 0, len(state.GetRecords()))
+	timeSeries := map[string]bool{}
+	clustered := map[model.Subject]bool{}
+	for _, record := range state.GetRecords() {
+		subject, err := model.ParseIdentity(record.GetSubject())
+		c.Assert(err, qt.IsNil)
+		subject = subject.Local()
+		subjects = append(subjects, subject)
+		object, err := model.DecodeObject(subject, record.GetValue().GetValue().GetPayload(), model.Observed)
+		c.Assert(err, qt.IsNil)
+		timeSeries[subject.Name] = timeSeries[subject.Name] || subject.Kind == model.KindCollection && object.Collection.Shape() == model.ShapeTimeSeries
+		clustered[subject] = subject.Kind == model.KindIndex && object.Index.Clustered()
+	}
+	var out []string
+	for _, subject := range subjects {
+		made := subject.Kind == model.KindIndex && (subject.Name == model.IDIndexName || clustered[subject] || timeSeries[subject.Collection])
+		if !made {
+			out = append(out, label(subject))
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // outcome renders what an execution reports: "APPLIED n" when every unit

@@ -239,6 +239,21 @@ func openSession(c *qt.C, client *providerruntime.Client, address string) *proto
 // canonical Extended JSON, exactly as the server receives it.
 type declaration struct {
 	kind, collection, name, doc string
+	// absent declares that the object must not exist, as absent = true
+	// does: its value is the absent value, {absent: true}.
+	absent bool
+	// allIndexes declares that a collection owns every index it has, as
+	// indexes = "all" does.
+	allIndexes bool
+	// renamedFrom names the collection a declared collection is renamed
+	// from, as renamed_from does.
+	renamedFrom string
+}
+
+// gone declares d absent.
+func gone(d declaration) declaration {
+	d.absent, d.doc = true, ""
+	return d
 }
 
 func ejson(c *qt.C, text string) bson.Raw {
@@ -279,12 +294,17 @@ func (d declaration) subject(database string) model.Subject {
 // payload is d's desired payload.
 func (d declaration) payload(c *qt.C) []byte {
 	c.Helper()
+	if d.absent {
+		absent, err := model.AbsentPayload()
+		c.Assert(err, qt.IsNil)
+		return absent
+	}
 	doc := ejson(c, d.doc)
 	var out []byte
 	var err error
 	switch d.kind {
 	case model.KindCollection:
-		out, err = model.Collection{Options: doc}.Payload()
+		out, err = model.Collection{Options: doc, AllIndexes: d.allIndexes, RenamedFrom: d.renamedFrom}.Payload()
 	case model.KindView:
 		out, err = model.View{Options: doc}.Payload()
 	default:
@@ -328,14 +348,16 @@ func normalize(c *qt.C, client *providerruntime.Client, representation protocol.
 }
 
 // desiredState is the declarations as the desired side of a comparison, with
-// knowledge of the whole database. A declaration names no database.
+// knowledge of the whole database. A declaration names no database. An
+// absent declaration is the absent value, as a decoded absent = true is; an
+// object no declaration names is left alone.
 func desiredState(c *qt.C, client *providerruntime.Client, database string, declarations []declaration) *protocol.ComparisonState {
 	c.Helper()
 	var envelopes []*protocol.Envelope
+	coverage := &protocol.ComparisonCoverage{}
 	for _, d := range declarations {
 		envelopes = append(envelopes, envelope(d.kind, protocol.ValueInput_DESIRED, d.subject("").Reference(), d.payload(c)))
 	}
-	coverage := &protocol.ComparisonCoverage{}
 	for _, kind := range model.ObjectKinds {
 		coverage.Kinds = append(coverage.Kinds, &protocol.ComparisonKindCoverage{
 			Model: model.Model(kind, protocol.ValueInput_DESIRED),

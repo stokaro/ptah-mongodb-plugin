@@ -112,7 +112,8 @@ func (h host) executed(c *qt.C, body string) string {
 // generatedStart is the database a migration is generated against, and
 // generatedTarget the declaration it is generated for: a collection, an
 // index and a view each created, dropped and changed, and on 9.0 the
-// constraint level reached in three steps.
+// constraint level reached in three steps. What the target drops it
+// declares absent.
 var (
 	generatedStart = []declaration{
 		{kind: model.KindCollection, name: "users", doc: `{"validator":{"$jsonSchema":{"required":["email"]}},"validationLevel":"moderate"}`},
@@ -131,6 +132,9 @@ var (
 		{kind: model.KindIndex, collection: "orders", name: "at_1", doc: `{"key":{"at":{"$numberInt":"1"}},"expireAfterSeconds":{"$numberInt":"3600"}}`},
 		{kind: model.KindView, name: "adults", doc: `{"viewOn":"users","pipeline":[{"$match":{"age":{"$gte":{"$numberInt":"21"}}}}]}`},
 		{kind: model.KindView, name: "recent", doc: `{"viewOn":"orders","pipeline":[{"$sort":{"at":{"$numberInt":"-1"}}}]}`},
+		gone(declaration{kind: model.KindIndex, collection: "users", name: "temp_1"}),
+		gone(declaration{kind: model.KindCollection, name: "logs"}),
+		gone(declaration{kind: model.KindView, name: "old"}),
 	}
 	generatedTarget = map[string][]declaration{
 		"8.0": append([]declaration{{kind: model.KindCollection, name: "users",
@@ -192,7 +196,7 @@ func TestGeneratedFileOnDriftedDatabaseLive(t *testing.T) {
 		{
 			name:    "a collection the file drops, given a validator since",
 			start:   []declaration{users, {kind: model.KindCollection, name: "logs", doc: `{}`}},
-			target:  []declaration{users},
+			target:  []declaration{users, gone(declaration{kind: model.KindCollection, name: "logs"})},
 			drifted: []declaration{users, {kind: model.KindCollection, name: "logs", doc: `{"validator":{"at":{"$exists":true}}}`}},
 			want:    `NOT_APPLIED 0: dropCollection of collection "logs": the collection differs from what the operation expects in validator` + elsewhere,
 		},
@@ -206,7 +210,7 @@ func TestGeneratedFileOnDriftedDatabaseLive(t *testing.T) {
 		{
 			name:    "an index the file drops, given a TTL since",
 			start:   []declaration{users, {kind: model.KindIndex, collection: "users", name: "at_1", doc: `{"key":{"at":{"$numberInt":"1"}}}`}},
-			target:  []declaration{users},
+			target:  []declaration{users, gone(declaration{kind: model.KindIndex, collection: "users", name: "at_1"})},
 			drifted: []declaration{users, {kind: model.KindIndex, collection: "users", name: "at_1", doc: `{"key":{"at":{"$numberInt":"1"}},"expireAfterSeconds":{"$numberInt":"60"}}`}},
 			want:    `NOT_APPLIED 0: dropIndex of index "at_1" on collection "users": the index differs from what the operation expects in expireAfterSeconds` + elsewhere,
 		},
@@ -216,6 +220,20 @@ func TestGeneratedFileOnDriftedDatabaseLive(t *testing.T) {
 			target:  []declaration{users, {kind: model.KindView, name: "adults", doc: `{"viewOn":"users","pipeline":[]}`}},
 			drifted: []declaration{users, {kind: model.KindView, name: "adults", doc: `{"viewOn":"users","pipeline":[{"$match":{"adult":false}}]}`}},
 			want:    `NOT_APPLIED 0: modifyView of view "adults": the view differs from what the operation expects in pipeline` + elsewhere,
+		},
+		{
+			name:    "a collection the file renames, given a validator since",
+			start:   []declaration{people},
+			target:  []declaration{renamedUsers},
+			drifted: []declaration{{kind: model.KindCollection, name: "people", doc: `{}`}},
+			want:    `NOT_APPLIED 0: renameCollection of collection "people" to "users": the collection differs from what the operation expects in validator` + elsewhere,
+		},
+		{
+			name:    "a collection the file renames to, created since",
+			start:   []declaration{people},
+			target:  []declaration{renamedUsers},
+			drifted: []declaration{people, settledUsers},
+			want:    `NOT_APPLIED 0: renameCollection of collection "people" to "users": a collection or view holds the new name` + elsewhere,
 		},
 		{
 			name:    "a collection the file changes, gone",

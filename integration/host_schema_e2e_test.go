@@ -101,6 +101,19 @@ func (p planDocument) steps() []string {
 	return out
 }
 
+// blocks returns the labels of the top-level blocks of an HCL file, in the
+// order the file writes them.
+func blocks(hcl string) []string {
+	var out []string
+	for line := range strings.Lines(hcl) {
+		label, opens := strings.CutSuffix(strings.TrimRight(line, "\n"), " {")
+		if opens && strings.HasPrefix(label, "mongodb_") {
+			out = append(out, label)
+		}
+	}
+	return out
+}
+
 // applySchema applies the HCL file name of the working directory to address,
 // approved, and fails the test when it does not complete.
 func (h cli) applySchema(c *qt.C, address, name string) {
@@ -153,6 +166,9 @@ func TestHostSchemaApply(t *testing.T) {
 	c.Assert(exported.stdout, qt.Contains, "mongodb_index \"expires_1\" {\n  collection = \"sessions\"\n  ttl_seconds = 3600\n")
 	c.Assert(exported.stdout, qt.Contains, "mongodb_index \"email_1\" {\n  collection = \"users\"\n  unique = true\n")
 	c.Assert(exported.stdout, qt.Contains, `mongodb_view "adults" {`)
+	c.Assert(blocks(exported.stdout), qt.DeepEquals, []string{
+		`mongodb_collection "sessions"`, `mongodb_collection "users"`, `mongodb_index "email_1"`, `mongodb_index "expires_1"`, `mongodb_view "adults"`,
+	})
 	h.write(c, "exported.hcl", exported.stdout)
 
 	reread := h.run(c, append([]string{"schema", "apply", "--db-url", address, "--schema-file", h.path("exported.hcl"), "--tx-mode", "none", "--dry-run"}, h.provider()...)...)
