@@ -18,9 +18,6 @@ func (r *run) viewOperations(c *change) ([]model.Operation, *refusal, error) {
 		if err != nil {
 			return nil, nil, err
 		}
-		if _, err := model.ViewDependencies(after.Options); err != nil {
-			return nil, refuse(protocol.PlanningDiagnostic_INVALID_SCHEMA, "%s", err.Error()), nil
-		}
 		if cycle := r.cycle(name); cycle != nil {
 			return nil, refuse(protocol.PlanningDiagnostic_INVALID_SCHEMA, "the declared views read each other in a cycle: %s", strings.Join(cycle, " -> ")), nil
 		}

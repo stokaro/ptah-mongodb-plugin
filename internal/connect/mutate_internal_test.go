@@ -40,6 +40,7 @@ func TestDispatchError(t *testing.T) {
 		{"a network error", context.Background(), mongo.CommandError{Code: 48, Raw: reply, Labels: []string{driver.NetworkError}}, ErrOutcome},
 		{"an interrupted command", context.Background(), mongo.CommandError{Code: 11601, Name: "Interrupted", Raw: reply}, ErrOutcome},
 		{"a step-down", context.Background(), mongo.CommandError{Code: 189, Name: "PrimarySteppedDown", Raw: reply}, ErrOutcome},
+		{"a server time limit", context.Background(), mongo.CommandError{Code: 50, Name: "MaxTimeMSExpired", Raw: reply}, ErrOutcome},
 		{"an error with no server reply", context.Background(), mongo.CommandError{Code: 48, Name: "NamespaceExists"}, ErrOutcome},
 		{"an error with no code", context.Background(), mongo.CommandError{Raw: reply}, ErrOutcome},
 		{"a write concern error", context.Background(), driver.WriteCommandError{WriteConcernError: &driver.WriteConcernError{Code: 64}}, ErrOutcome},

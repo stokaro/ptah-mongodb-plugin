@@ -289,7 +289,10 @@ func (o Operation) validateBody() error {
 	case OpCreateView, OpModifyView:
 		return validateViewBody(o.Op, o.Body)
 	case OpModifyCollection:
-		return validateSettings(o.Body, collectionSettings)
+		if err := validateSettings(o.Body, collectionSettings); err != nil {
+			return err
+		}
+		return validateLimits(o.Body)
 	case OpModifyIndex:
 		return validateIndexModification(o.Body)
 	}
@@ -323,6 +326,23 @@ func validateIndexModification(body bson.Raw) error {
 	}
 	if unique, ok := lookup(body, "unique"); ok && (unique.Type != bson.TypeBoolean || !unique.Boolean()) {
 		return fmt.Errorf("%w: collMod converts an index to unique and never back", ErrDeclaration)
+	}
+	return nil
+}
+
+// validateLimits refuses a capped limit that is not a positive integer.
+// collMod takes cappedMax 0 or less as no limit and stores 2147483647,
+// measured on 8.0.40 and 9.0.9; the planner refuses removing a limit, so it
+// never writes one.
+func validateLimits(body bson.Raw) error {
+	for _, key := range []string{"cappedSize", "cappedMax"} {
+		value, ok := lookup(body, key)
+		if !ok {
+			continue
+		}
+		if limit, integer := integerValue(value); !integer || limit < 1 {
+			return fmt.Errorf("%w: %s is a positive integer", ErrPayload, key)
+		}
 	}
 	return nil
 }
@@ -418,10 +438,6 @@ func shortens(body, was bson.Raw, key string, wasKey ...string) bool {
 	}
 	newValue, ok1 := numericValue(set)
 	oldValue, ok2 := numericValue(previous)
-	if key == "cappedMax" && newValue <= 0 {
-		// collMod cappedMax <= 0 removes the limit.
-		return false
-	}
 	return !ok1 || !ok2 || newValue < oldValue || math.IsNaN(newValue)
 }
 

@@ -113,26 +113,38 @@ var hostedSuffixes = []struct{ suffix, service string }{
 // Identify reads hello and buildInfo.
 func (c *Conn) Identify(ctx context.Context) (Identity, error) {
 	admin := c.client.Database("admin", options.Database().SetReadPreference(readpref.Primary()))
-	var hello struct {
-		Msg string `bson:"msg"`
-	}
-	if err := admin.RunCommand(ctx, bson.D{{Key: "hello", Value: 1}}).Decode(&hello); err != nil {
+	hello, err := admin.RunCommand(ctx, bson.D{{Key: "hello", Value: 1}}).Raw()
+	if err != nil {
 		return Identity{}, classify(ctx, err)
 	}
 	build, err := admin.RunCommand(ctx, bson.D{{Key: "buildInfo", Value: 1}}).Raw()
 	if err != nil {
 		return Identity{}, classify(ctx, err)
 	}
-	identity := Identity{Router: hello.Msg == "isdbgrid"}
-	identity.Version, _ = build.Lookup("version").StringValueOK()
-	elements, err := build.Elements()
+	identity, err := ReadIdentity(hello, build, c.hosts)
 	if err != nil {
 		return Identity{}, ErrCommand
+	}
+	return identity, nil
+}
+
+// ReadIdentity reads what a server is from its hello and buildInfo replies
+// and the hosts of the address it was reached at. A mongos answers hello with
+// msg isdbgrid; FerretDB adds a field whose name starts with ferretdb to
+// buildInfo; Amazon DocumentDB and Azure Cosmos DB are recognized by the
+// suffix of a host name, compared without regard to case.
+func ReadIdentity(hello, buildInfo bson.Raw, hosts []string) (Identity, error) {
+	msg, _ := hello.Lookup("msg").StringValueOK()
+	identity := Identity{Router: msg == "isdbgrid"}
+	identity.Version, _ = buildInfo.Lookup("version").StringValueOK()
+	elements, err := buildInfo.Elements()
+	if err != nil {
+		return Identity{}, err
 	}
 	for _, element := range elements {
 		identity.FerretDB = identity.FerretDB || strings.HasPrefix(strings.ToLower(element.Key()), "ferretdb")
 	}
-	for _, host := range c.hosts {
+	for _, host := range hosts {
 		name, _, _ := strings.Cut(strings.ToLower(host), ":")
 		for _, hosted := range hostedSuffixes {
 			if strings.HasSuffix(name, hosted.suffix) {

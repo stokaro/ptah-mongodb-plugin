@@ -308,6 +308,15 @@ func TestExecute_FailurePath(t *testing.T) {
 			reason:     `dropView of view "adults": the view is not there; the plan read an older state`,
 		},
 		{
+			name: "a unique conversion over documents that share a key",
+			server: server{identity: mongo90, indexes: map[string]bson.Raw{"users.email_1": doc(`{"key": {"email": 1}, "name": "email_1", "prepareUnique": true}`)},
+				answers: []answer{{err: &connect.RefusedError{Code: 359, Name: "CannotConvertIndexToUnique"}}}},
+			operations: []model.Operation{{Op: model.OpModifyIndex, Collection: "users", Index: "email_1", Body: doc(`{"unique": true}`), Expect: model.Expectation{UUID: uuid, Key: emailKey}}},
+			outcome:    protocol.Execution_NOT_APPLIED, sent: 1,
+			reason: `modifyIndex of index "email_1" on collection "users": the server refused the command (CannotConvertIndexToUnique, 359): ` +
+				`documents share a key; the index stays prepared and refuses new duplicates until they are resolved`,
+		},
+		{
 			name:       "an index whose key pattern changed",
 			server:     server{identity: mongo90, indexes: map[string]bson.Raw{"users.email_1": doc(`{"key": {"email": -1}, "name": "email_1"}`)}},
 			operations: []model.Operation{{Op: model.OpDropIndex, Collection: "users", Index: "email_1", Expect: model.Expectation{UUID: uuid, Key: emailKey}}},

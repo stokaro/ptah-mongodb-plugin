@@ -93,6 +93,12 @@ func TestOperationValidate_FailurePath(t *testing.T) {
 			want: `.*a drop carries no body`},
 		{name: "a gap outside a collection change", op: model.OpModifyIndex, collection: "users", index: "a_1", body: `{"hidden":true}`, gap: true, uuid: true, key: aKey,
 			want: `.*only a collection modification lowers the validation level`},
+		{name: "an index specification without its name", op: model.OpCreateIndex, collection: "users", index: "a_1", body: `{"key":{"a":{"$numberInt":"1"}}}`, uuid: true,
+			want: `.*an index specification names its index`},
+		{name: "a capped limit removed", op: model.OpModifyCollection, collection: "logs", body: `{"cappedMax":{"$numberInt":"0"}}`, uuid: true,
+			want: `.*cappedMax is a positive integer`},
+		{name: "a capped size below one byte", op: model.OpModifyCollection, collection: "logs", body: `{"cappedSize":{"$numberLong":"-1"}}`, uuid: true,
+			want: `.*cappedSize is a positive integer`},
 		{name: "a gap on a created collection", op: model.OpCreateCollection, collection: "users", body: `{}`, gap: true,
 			want: `.*only a collection modification lowers the validation level`},
 	} {

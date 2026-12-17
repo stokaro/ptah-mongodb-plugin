@@ -180,8 +180,6 @@ func (c Change) effect(kind string) effect {
 		return effect{protocol.ChangeSemantics_DESTRUCTIVE, "a new or shorter TTL deletes documents; restoring it does not bring them back", true, false}
 	case kind == KindCollection && (shortens(after, before, "size") || shortens(after, before, "max")):
 		return effect{protocol.ChangeSemantics_DESTRUCTIVE, "a lower capped limit removes the oldest documents", true, false}
-	case kind == KindCollection && shortens(after, before, "expireAfterSeconds"):
-		return effect{protocol.ChangeSemantics_DESTRUCTIVE, "a new or shorter expiry deletes documents", true, false}
 	case kind == KindCollection && ConstraintGap(before, after):
 		return effect{protocol.ChangeSemantics_DESTRUCTIVE, "the validator of a collection at the constraint level changes only after the level is " +
 			"lowered to strict; enforcement is weaker until the plan restores it", false, false}

@@ -189,6 +189,13 @@ func TestPlan_HappyPath(t *testing.T) {
 			receipts: []string{"users.email_1: modify in 2 steps (0.0 modifyIndex, 0.1 modifyIndex)"},
 		},
 		{
+			name:     "a preparation left by a failed unique conversion, cleared",
+			desired:  []object{collection("users", `{}`), index("users", "email_1", emailIndex)},
+			current:  []object{collection("users", `{}`), index("users", "email_1", `{"key": {"email": {"$numberInt": "1"}}, "name": "email_1", "prepareUnique": true}`)},
+			steps:    []string{`0.0 modifyIndex users.email_1 BEHAVIORAL {"prepareUnique":false} [uuid key]`},
+			receipts: []string{"users.email_1: modify (0.0 modifyIndex)"},
+		},
+		{
 			name:    "an index whose key changes, dropped and created again",
 			desired: []object{collection("users", `{}`), index("users", "email_1", `{"key": {"email": {"$numberInt": "-1"}}, "name": "email_1"}`)},
 			current: []object{collection("users", `{}`), index("users", "email_1", emailIndex)},
