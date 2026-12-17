@@ -34,6 +34,10 @@ const ComparisonID = "objects"
 // projections follow. A change to what a projection normalizes changes it.
 const semanticIdentity = "mongodb-1"
 
+// SRVScheme is the scheme of a seed list address resolved through DNS, the
+// engine's one alias: an address of either scheme reaches the provider.
+const SRVScheme = "mongodb+srv"
+
 // PlanningID is the identifier of the one planning service, which plans the
 // changes of every object kind.
 const PlanningID = "operations"
@@ -72,7 +76,10 @@ func Description() *protocol.Description {
 		Version:          buildversion.Version(),
 		SemanticIdentity: semanticIdentity,
 		Engines: []*protocol.Engine{{
-			Id:          model.Engine,
+			Id: model.Engine,
+			// A host routes an address to the engine by its scheme, so the
+			// SRV scheme the provider parses is the engine's alias.
+			Aliases:     []string{SRVScheme},
 			Identifiers: identifierRules(),
 			ValueModels: append(model.ValueModels(), docop.ValueModel()),
 			Comparisons: []*protocol.ModelComparison{{
