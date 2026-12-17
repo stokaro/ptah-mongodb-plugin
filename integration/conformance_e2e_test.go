@@ -4,6 +4,7 @@ package integration_test
 
 import (
 	"context"
+	"strconv"
 	"testing"
 	"time"
 
@@ -15,6 +16,7 @@ import (
 
 	"github.com/stokaro/ptah-mongodb-plugin/internal/backend"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/hclsource"
+	"github.com/stokaro/ptah-mongodb-plugin/internal/migration"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/model"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/testcheck"
 	"github.com/stokaro/ptah-mongodb-plugin/internal/values"
@@ -24,9 +26,34 @@ import (
 // inspection, rendering and execution.
 var requires = []string{provider.InspectFeature, provider.RenderFeature, provider.ExecuteFeature}
 
+// operationEnvelope returns the native unit of a document operation, split
+// from a file of that one unit.
+func operationEnvelope(c *qt.C, text string) *protocol.Envelope {
+	c.Helper()
+	split := migration.Split(backend.ProviderID, &protocol.SplitMigrationRequest{Engine: model.Engine, Format: migration.Extension, Body: file(text)})
+	c.Assert(split.GetRefusal(), qt.IsNil)
+	c.Assert(split.GetUnits(), qt.HasLen, 1)
+	return split.GetUnits()[0].GetNative()
+}
+
+// encodeRequest asks for a file of the units in direction.
+func encodeRequest(direction protocol.EncodeMigrationRequest_Direction, units ...*protocol.Unit) *protocol.EncodeMigrationRequest {
+	request := &protocol.EncodeMigrationRequest{Engine: model.Engine, Format: migration.Extension, Direction: direction, Description: "plans"}
+	for i, unit := range units {
+		unit.ChangeId = strconv.Itoa(i)
+		request.Units = append(request.Units, unit)
+	}
+	return request
+}
+
+func nativeUnit(native *protocol.Envelope) *protocol.Unit {
+	return &protocol.Unit{Body: &protocol.Unit_Native{Native: native}}
+}
+
 // conformanceConfig is the offline configuration of the suite: a value
-// normalization, a rendering, a decoded HCL block, refusals of each, and an
-// unreachable address whose password is the suite's canary.
+// normalization, a rendering, a decoded HCL block, files encoded and split
+// in the provider's migration format, refusals of each, and an unreachable
+// address whose password is the suite's canary.
 func conformanceConfig(c *qt.C) conformance.Config {
 	c.Helper()
 	binary, digest := providerBinary(c)
@@ -44,6 +71,14 @@ func conformanceConfig(c *qt.C) conformance.Config {
 	dropID.GetNative().GetValue().GetValue().Owner.Name = model.IDIndexName
 	dropID.GetNative().GetValue().GetValue().Payload = refused
 	dropID.GetNative().GetValue().NormalizedOwner.Name = model.IDIndexName
+	// A plan's createIndex, as Render hands it to the host for its file.
+	planned := operationChange(c, "1.0 createIndex", model.Operation{Op: model.OpCreateIndex, Collection: "users", Index: "email_1",
+		Body: ejson(c, `{"key":{"email":{"$numberInt":"1"}},"name":"email_1","unique":true}`), Expect: model.Expectation{Fresh: true}}).GetNative().GetValue().GetValue()
+	insert := operationEnvelope(c, `{"op": "insert", "collection": "plans", "documents": [{"_id": "free", "seats": {"$numberInt": "1"}}]}`)
+	backfill := operationEnvelope(c, `{"op": "backfill", "collection": "users", "filter": {"plan": {"$exists": false}}, "update": {"$set": {"plan": "free"}}, `+
+		`"batchSize": {"$numberInt": "500"}, "timeBudget": "10m", "converges": true}`)
+	remove := operationEnvelope(c, `{"op": "delete", "collection": "plans", "filter": {"_id": "free"}}`)
+	sql := &protocol.Unit{Body: &protocol.Unit_Sql{Sql: "SELECT 1"}}
 	return conformance.Config{
 		Target:            conformance.Executable(binary, digest),
 		ProviderID:        backend.ProviderID,
@@ -60,6 +95,22 @@ func conformanceConfig(c *qt.C) conformance.Config {
 			{Name: "render-refused", Refused: true, Request: &protocol.RenderRequest{Engine: model.Engine, Changes: []*protocol.Change{dropID}}},
 			{Name: "decode", Request: decodeRequest(c, text("validator", `{"$jsonSchema": {"required": ["email"]}}`))},
 			{Name: "decode-refused", Refused: true, Request: decodeRequest(c, text("validator", `{"a": 1, "a": 2}`))},
+			{Name: "normalize-operation", Request: &protocol.NormalizeValuesRequest{Engine: model.Engine, Values: []*protocol.ValueInput{{
+				Id: "backfill", Representation: protocol.ValueInput_OPERATION, Value: backfill,
+			}}}},
+			{Name: "encode-up", Request: encodeRequest(protocol.EncodeMigrationRequest_UP, nativeUnit(insert), nativeUnit(planned), nativeUnit(backfill))},
+			{Name: "encode-down", Request: encodeRequest(protocol.EncodeMigrationRequest_DOWN, nativeUnit(remove))},
+			// A SQL unit has no place in the format: the reply refuses it.
+			{Name: "encode-sql", Request: encodeRequest(protocol.EncodeMigrationRequest_UP, sql)},
+			{Name: "split", Request: &protocol.SplitMigrationRequest{Engine: model.Engine, Format: migration.Extension, Body: file(
+				`{"op": "assert", "collection": "plans", "filter": {}, "expect": "absent"}`,
+				`{"op": "insert", "collection": "plans", "documents": [{"_id": "free"}]}`,
+			)}},
+			// Relaxed Extended JSON does not say which type the author meant:
+			// the reply refuses the unit.
+			{Name: "split-relaxed", Request: &protocol.SplitMigrationRequest{Engine: model.Engine, Format: migration.Extension, Body: file(
+				`{"op": "insert", "collection": "plans", "documents": [{"_id": "free", "seats": 1}]}`,
+			)}},
 		},
 	}
 }

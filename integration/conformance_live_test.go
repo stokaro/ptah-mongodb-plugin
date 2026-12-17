@@ -8,6 +8,7 @@ import (
 
 	qt "github.com/frankban/quicktest"
 	"go.mongodb.org/mongo-driver/v2/bson"
+	"google.golang.org/protobuf/proto"
 	"ptah.run/provider-sdk/conformance"
 	protocol "ptah.run/provider-sdk/protocol/experimental"
 
@@ -40,9 +41,10 @@ func (s server) collectionUUID(c *qt.C, database, name string) []byte {
 
 // The live part of the SDK's conformance suite: sessions opened and closed,
 // a provider restarted between sessions, two inspections of an unchanged
-// database that agree, a login with the canary as its password, changes
-// applied and reverted, and a unit the server refuses. The provider holds
-// no lock and runs no transaction, so those checks do not apply.
+// database that agree, a login with the canary as its password, a lock two
+// processes contend for, transactions, a history read, changes applied and
+// reverted, and units the server refuses: a stale schema operation, and a
+// document operation on a collection that is not there.
 func TestConformanceLive(t *testing.T) {
 	c := testcheck.New(t)
 	server := liveServer(c)
@@ -75,7 +77,15 @@ func TestConformanceLive(t *testing.T) {
 				Revert: render(c, model.Operation{Op: model.OpModifyCollection, Collection: "users", Body: a, Was: b, Expect: expect}),
 			},
 		},
-		Refused: refused.GetUnits(),
+		Refused: append(refused.GetUnits(), &protocol.Unit{ChangeId: "1", Body: &protocol.Unit_Native{
+			Native: operationEnvelope(c, `{"op": "insert", "collection": "absent", "documents": [{}]}`),
+		}}),
+		Calls: []conformance.LiveCall{{
+			Name: "history",
+			Request: func(session *protocol.Session) proto.Message {
+				return &protocol.ReadHistoryRequest{Scope: historyScope(session, ""), MaxRevisions: 100}
+			},
+		}},
 	}
 
 	report, err := conformance.Check(c.Context(), config)
@@ -84,10 +94,6 @@ func TestConformanceLive(t *testing.T) {
 	c.Assert(report.Err(), qt.IsNil)
 	c.Assert(notApplicable(report), qt.DeepEquals, []string{
 		"models.recorded: the configuration records no model identity",
-		"migrations.formats: no engine declares a migration format",
-		"live.locks: the engine does not offer sessions.locks",
-		"live.transactions: the engine does not offer sessions.transactions",
-		"live.calls: the configuration has no session-bound call",
 	})
 }
 
