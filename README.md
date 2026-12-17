@@ -36,6 +36,7 @@ docs.ptah.run with Ptah's own pages:
 | [Declaring MongoDB objects](docs/declarations.md) | the `mongodb_collection`, `mongodb_index` and `mongodb_view` blocks, canonical Extended JSON documents, index keys, the target database, export |
 | [Migrations on MongoDB](docs/migrations.md) | planned operations and their effects, the `mongodb.json` file, document operations, outcomes, backfills, down migrations, the history document |
 | [What the MongoDB provider refuses](docs/limitations.md) | the disposition of each feature area, the changes MongoDB refuses and those the provider does not plan, the servers it does not change, support by release line |
+| [MongoDB commands per workflow](docs/performance.md) | the commands inspect, plan, apply and a backfill send, and what makes them grow |
 
 The guides are runnable: `TestHostGuides` follows each of them against a live
 server in CI, as [Build and test](#build-and-test) describes.
@@ -175,7 +176,8 @@ entry for `mongodb`. Three variables choose what the step installs and how a
 
 Without the first two, the test packs the provider it builds as a release of
 version `0.0.0-guide` and serves it itself, so the guides run before any
-release exists.
+release exists. `TestHostCommandCounts` counts the MongoDB commands each
+workflow sends, for [MongoDB commands per workflow](docs/performance.md).
 
 The integration tests that need no server run with `-run OfflineSubprocess`.
 `PTAH_MONGODB_PROVIDER_BIN` names a prebuilt provider for the integration

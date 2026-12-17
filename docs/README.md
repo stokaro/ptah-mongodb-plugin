@@ -21,6 +21,7 @@ page installs and selects this provider.
 | The HCL blocks, Extended JSON documents, index keys, the target database and export | [Declaring MongoDB objects](declarations.md) |
 | Planned operations, the migration file format, document operations, outcomes, backfills and down migrations | [Migrations on MongoDB](migrations.md) |
 | What MongoDB refuses, what the provider does not implement, and the support level of each server line | [What the MongoDB provider refuses](limitations.md) |
+| The MongoDB commands each workflow sends | [MongoDB commands per workflow](performance.md) |
 | Releases, platforms and the minimum contract | [Releases](../README.md#releases) |
 | Building the provider and running its tests | [Build and test](../README.md#build-and-test) |
 
