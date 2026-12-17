@@ -1,0 +1,512 @@
+{
+  "calls": [
+    {
+      "name": "normalize",
+      "method": "NormalizeValues",
+      "request": {
+        "engine": "mongodb",
+        "values": [
+          {
+            "id": "users",
+            "representation": "DESIRED",
+            "value": {
+              "providerId": "github.com/stokaro/ptah-mongodb-plugin",
+              "kind": "ptah.run/mongodb/collection",
+              "schemaVersion": 1,
+              "encoding": "bson",
+              "owner": {
+                "engine": "mongodb",
+                "database": "app",
+                "kind": "ptah.run/mongodb/collection",
+                "name": "users"
+              },
+              "payload": "bwAAAANvcHRpb25zAGEAAAADdmFsaWRhdG9yADMAAAADJGpzb25TY2hlbWEAIQAAAARyZXF1aXJlZAASAAAAAjAABgAAAGVtYWlsAAAAAAJ2YWxpZGF0aW9uTGV2ZWwACQAAAG1vZGVyYXRlAAAA",
+              "definitionSha256": "a268aceaca5b9d2edc37fb37c7982c18a56475484aff8d4d94d78d2c0abcc389"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "normalize-refused",
+      "method": "NormalizeValues",
+      "request": {
+        "engine": "mongodb",
+        "values": [
+          {
+            "id": "users",
+            "representation": "DESIRED",
+            "value": {
+              "providerId": "github.com/stokaro/ptah-mongodb-plugin",
+              "kind": "ptah.run/mongodb/collection",
+              "schemaVersion": 1,
+              "encoding": "bson",
+              "owner": {
+                "engine": "mongodb",
+                "database": "app",
+                "kind": "ptah.run/mongodb/collection",
+                "name": "users"
+              },
+              "payload": "bm90IEJTT04=",
+              "definitionSha256": "a268aceaca5b9d2edc37fb37c7982c18a56475484aff8d4d94d78d2c0abcc389"
+            }
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "normalize-operation",
+      "method": "NormalizeValues",
+      "request": {
+        "engine": "mongodb",
+        "values": [
+          {
+            "id": "backfill",
+            "representation": "OPERATION",
+            "value": {
+              "providerId": "github.com/stokaro/ptah-mongodb-plugin",
+              "kind": "ptah.run/mongodb/document-operation",
+              "schemaVersion": 1,
+              "encoding": "bson",
+              "owner": {
+                "engine": "mongodb",
+                "kind": "ptah.run/mongodb/collection",
+                "name": "users"
+              },
+              "payload": "pgAAAAJvcAAJAAAAYmFja2ZpbGwAAmNvbGxlY3Rpb24ABgAAAHVzZXJzAANmaWx0ZXIAGgAAAANwbGFuAA8AAAAIJGV4aXN0cwAAAAADdXBkYXRlAB8AAAADJHNldAAUAAAAAnBsYW4ABQAAAGZyZWUAAAAQYmF0Y2hTaXplAPQBAAACdGltZUJ1ZGdldAAGAAAAMTBtMHMACGNvbnZlcmdlcwABAA==",
+              "definitionSha256": "4fc5cb57b350d77257c473b65fc51de69270c6d41a43d5b5e3872f8471727d6d"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "render",
+      "method": "Render",
+      "request": {
+        "engine": "mongodb",
+        "changes": [
+          {
+            "id": "0.0 createCollection",
+            "object": {
+              "engine": "mongodb",
+              "kind": "ptah.run/mongodb/collection",
+              "name": "users"
+            },
+            "native": {
+              "value": {
+                "id": "0.0 createCollection",
+                "value": {
+                  "providerId": "github.com/stokaro/ptah-mongodb-plugin",
+                  "kind": "ptah.run/mongodb/collection",
+                  "schemaVersion": 1,
+                  "encoding": "bson",
+                  "owner": {
+                    "engine": "mongodb",
+                    "kind": "ptah.run/mongodb/collection",
+                    "name": "users"
+                  },
+                  "payload": "XQAAAAJvcAARAAAAY3JlYXRlQ29sbGVjdGlvbgACY29sbGVjdGlvbgAGAAAAdXNlcnMAA2JvZHkAIwAAAAJ2YWxpZGF0aW9uTGV2ZWwACQAAAG1vZGVyYXRlAAAA",
+                  "definitionSha256": "21dc80817815a4368ae3d55943d6e63879a304c05c40cb02dda6f13b18f61718"
+                },
+                "normalizedOwner": {
+                  "engine": "mongodb",
+                  "kind": "ptah.run/mongodb/collection",
+                  "name": "users"
+                },
+                "canonicalFormat": "ptah.run/mongodb/collection/operation-v1",
+                "canonicalProjection": "eyJvcCI6ImNyZWF0ZUNvbGxlY3Rpb24iLCJjb2xsZWN0aW9uIjoidXNlcnMiLCJib2R5Ijp7InZhbGlkYXRpb25MZXZlbCI6Im1vZGVyYXRlIn19",
+                "operationSemantics": {
+                  "impact": "ADDITIVE",
+                  "reason": "creates a namespace that does not exist",
+                  "access": "UNCHANGED",
+                  "accessReason": "MongoDB collection, index and view metadata grants no privileges"
+                }
+              },
+              "role": "STATEMENT"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "render-refused",
+      "method": "Render",
+      "request": {
+        "engine": "mongodb",
+        "changes": [
+          {
+            "id": "0.0 dropIndex",
+            "object": {
+              "engine": "mongodb",
+              "path": [
+                "users"
+              ],
+              "kind": "ptah.run/mongodb/index",
+              "name": "_id_"
+            },
+            "native": {
+              "value": {
+                "id": "0.0 dropIndex",
+                "value": {
+                  "providerId": "github.com/stokaro/ptah-mongodb-plugin",
+                  "kind": "ptah.run/mongodb/index",
+                  "schemaVersion": 1,
+                  "encoding": "bson",
+                  "owner": {
+                    "engine": "mongodb",
+                    "path": [
+                      "users"
+                    ],
+                    "kind": "ptah.run/mongodb/index",
+                    "name": "_id_"
+                  },
+                  "payload": "eAAAAAJvcAAKAAAAZHJvcEluZGV4AAJjb2xsZWN0aW9uAAYAAAB1c2VycwACaW5kZXgABQAAAF9pZF8AA2V4cGVjdAAzAAAABXV1aWQAEAAAAAQAAAAAAAAAAAAAAAAAAAAAA2tleQAOAAAAEF9pZAABAAAAAAAA",
+                  "definitionSha256": "df63ad39c378e560c1b0abbdd52092f3a3ccce30a8d898cd0cf6275ac30fbfa6"
+                },
+                "normalizedOwner": {
+                  "engine": "mongodb",
+                  "path": [
+                    "users"
+                  ],
+                  "kind": "ptah.run/mongodb/index",
+                  "name": "_id_"
+                },
+                "canonicalFormat": "ptah.run/mongodb/index/operation-v1",
+                "canonicalProjection": "eyJvcCI6ImRyb3BJbmRleCIsImNvbGxlY3Rpb24iOiJ1c2VycyIsImluZGV4IjoieF8xIiwiZXhwZWN0Ijp7InV1aWQiOnsiJGJpbmFyeSI6eyJiYXNlNjQiOiJBQUFBQUFBQUFBQUFBQUFBQUFBQUFBPT0iLCJzdWJUeXBlIjoiMDQifX0sImtleSI6eyJfaWQiOnsiJG51bWJlckludCI6IjEifX19fQ==",
+                "operationSemantics": {
+                  "impact": "BEHAVIORAL",
+                  "reason": "queries lose the index, and its uniqueness or expiry stops",
+                  "access": "UNCHANGED",
+                  "accessReason": "MongoDB collection, index and view metadata grants no privileges"
+                }
+              },
+              "role": "STATEMENT"
+            }
+          }
+        ]
+      },
+      "refused": true
+    },
+    {
+      "name": "encode-up",
+      "method": "EncodeMigration",
+      "request": {
+        "engine": "mongodb",
+        "format": "mongodb.json",
+        "direction": "UP",
+        "description": "plans",
+        "units": [
+          {
+            "changeId": "0",
+            "native": {
+              "providerId": "github.com/stokaro/ptah-mongodb-plugin",
+              "kind": "ptah.run/mongodb/document-operation",
+              "schemaVersion": 1,
+              "encoding": "bson",
+              "owner": {
+                "engine": "mongodb",
+                "kind": "ptah.run/mongodb/collection",
+                "name": "plans"
+              },
+              "payload": "WwAAAAJvcAAHAAAAaW5zZXJ0AAJjb2xsZWN0aW9uAAYAAABwbGFucwAEZG9jdW1lbnRzACYAAAADMAAeAAAAAl9pZAAFAAAAZnJlZQAQc2VhdHMAAQAAAAAAAA==",
+              "definitionSha256": "4fc5cb57b350d77257c473b65fc51de69270c6d41a43d5b5e3872f8471727d6d"
+            }
+          },
+          {
+            "changeId": "1",
+            "native": {
+              "providerId": "github.com/stokaro/ptah-mongodb-plugin",
+              "kind": "ptah.run/mongodb/index",
+              "schemaVersion": 1,
+              "encoding": "bson",
+              "owner": {
+                "engine": "mongodb",
+                "path": [
+                  "users"
+                ],
+                "kind": "ptah.run/mongodb/index",
+                "name": "email_1"
+              },
+              "payload": "kgAAAAJvcAAMAAAAY3JlYXRlSW5kZXgAAmNvbGxlY3Rpb24ABgAAAHVzZXJzAAJpbmRleAAIAAAAZW1haWxfMQADYm9keQA1AAAAA2tleQAQAAAAEGVtYWlsAAEAAAAAAm5hbWUACAAAAGVtYWlsXzEACHVuaXF1ZQABAANleHBlY3QADQAAAAhmcmVzaAABAAA=",
+              "definitionSha256": "df63ad39c378e560c1b0abbdd52092f3a3ccce30a8d898cd0cf6275ac30fbfa6"
+            }
+          },
+          {
+            "changeId": "2",
+            "native": {
+              "providerId": "github.com/stokaro/ptah-mongodb-plugin",
+              "kind": "ptah.run/mongodb/document-operation",
+              "schemaVersion": 1,
+              "encoding": "bson",
+              "owner": {
+                "engine": "mongodb",
+                "kind": "ptah.run/mongodb/collection",
+                "name": "users"
+              },
+              "payload": "pgAAAAJvcAAJAAAAYmFja2ZpbGwAAmNvbGxlY3Rpb24ABgAAAHVzZXJzAANmaWx0ZXIAGgAAAANwbGFuAA8AAAAIJGV4aXN0cwAAAAADdXBkYXRlAB8AAAADJHNldAAUAAAAAnBsYW4ABQAAAGZyZWUAAAAQYmF0Y2hTaXplAPQBAAACdGltZUJ1ZGdldAAGAAAAMTBtMHMACGNvbnZlcmdlcwABAA==",
+              "definitionSha256": "4fc5cb57b350d77257c473b65fc51de69270c6d41a43d5b5e3872f8471727d6d"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "encode-down",
+      "method": "EncodeMigration",
+      "request": {
+        "engine": "mongodb",
+        "format": "mongodb.json",
+        "direction": "DOWN",
+        "description": "plans",
+        "units": [
+          {
+            "changeId": "0",
+            "native": {
+              "providerId": "github.com/stokaro/ptah-mongodb-plugin",
+              "kind": "ptah.run/mongodb/document-operation",
+              "schemaVersion": 1,
+              "encoding": "bson",
+              "owner": {
+                "engine": "mongodb",
+                "kind": "ptah.run/mongodb/collection",
+                "name": "plans"
+              },
+              "payload": "RQAAAAJvcAAHAAAAZGVsZXRlAAJjb2xsZWN0aW9uAAYAAABwbGFucwADZmlsdGVyABMAAAACX2lkAAUAAABmcmVlAAAA",
+              "definitionSha256": "4fc5cb57b350d77257c473b65fc51de69270c6d41a43d5b5e3872f8471727d6d"
+            }
+          }
+        ]
+      }
+    },
+    {
+      "name": "encode-sql",
+      "method": "EncodeMigration",
+      "request": {
+        "engine": "mongodb",
+        "format": "mongodb.json",
+        "direction": "UP",
+        "description": "plans",
+        "units": [
+          {
+            "changeId": "0",
+            "sql": "SELECT 1"
+          }
+        ]
+      }
+    },
+    {
+      "name": "split",
+      "method": "SplitMigration",
+      "request": {
+        "engine": "mongodb",
+        "body": "{\"formatVersion\": {\"$numberInt\": \"1\"}, \"provider\": \"github.com/stokaro/ptah-mongodb-plugin\", \"units\": [\n{\"op\": \"assert\", \"collection\": \"plans\", \"filter\": {}, \"expect\": \"absent\"},\n{\"op\": \"insert\", \"collection\": \"plans\", \"documents\": [{\"_id\": \"free\"}]}\n]}",
+        "format": "mongodb.json"
+      }
+    },
+    {
+      "name": "split-relaxed",
+      "method": "SplitMigration",
+      "request": {
+        "engine": "mongodb",
+        "body": "{\"formatVersion\": {\"$numberInt\": \"1\"}, \"provider\": \"github.com/stokaro/ptah-mongodb-plugin\", \"units\": [\n{\"op\": \"insert\", \"collection\": \"plans\", \"documents\": [{\"_id\": \"free\", \"seats\": 1}]}\n]}",
+        "format": "mongodb.json"
+      }
+    },
+    {
+      "name": "split-unknown-op",
+      "method": "SplitMigration",
+      "request": {
+        "engine": "mongodb",
+        "body": "{\"formatVersion\": {\"$numberInt\": \"1\"}, \"provider\": \"github.com/stokaro/ptah-mongodb-plugin\", \"units\": [\n{\"op\": \"runCommand\", \"collection\": \"plans\", \"command\": {\"drop\": \"plans\"}}\n]}",
+        "format": "mongodb.json"
+      }
+    }
+  ],
+  "live": {
+    "changes": [
+      {
+        "name": "view",
+        "apply": {
+          "render": {
+            "engine": "mongodb",
+            "changes": [
+              {
+                "id": "0.0 createView",
+                "object": {
+                  "engine": "mongodb",
+                  "kind": "ptah.run/mongodb/view",
+                  "name": "conformance_view"
+                },
+                "native": {
+                  "value": {
+                    "id": "0.0 createView",
+                    "value": {
+                      "providerId": "github.com/stokaro/ptah-mongodb-plugin",
+                      "kind": "ptah.run/mongodb/view",
+                      "schemaVersion": 1,
+                      "encoding": "bson",
+                      "owner": {
+                        "engine": "mongodb",
+                        "kind": "ptah.run/mongodb/view",
+                        "name": "conformance_view"
+                      },
+                      "payload": "jgAAAAJvcAALAAAAY3JlYXRlVmlldwACY29sbGVjdGlvbgARAAAAY29uZm9ybWFuY2VfdmlldwADYm9keQBPAAAAAnZpZXdPbgARAAAAY29uZm9ybWFuY2VfYmFzZQAEcGlwZWxpbmUAIwAAAAMwABsAAAADJG1hdGNoAA4AAAAIYWN0aXZlAAEAAAAAAA==",
+                      "definitionSha256": "7d123bcd0fad16b6d4f85b4fd79bad6dd6a407a8c75fc376280354183ed6e620"
+                    },
+                    "normalizedOwner": {
+                      "engine": "mongodb",
+                      "kind": "ptah.run/mongodb/view",
+                      "name": "conformance_view"
+                    },
+                    "canonicalFormat": "ptah.run/mongodb/view/operation-v1",
+                    "canonicalProjection": "eyJvcCI6ImNyZWF0ZVZpZXciLCJjb2xsZWN0aW9uIjoiY29uZm9ybWFuY2VfdmlldyIsImJvZHkiOnsidmlld09uIjoiY29uZm9ybWFuY2VfYmFzZSIsInBpcGVsaW5lIjpbeyIkbWF0Y2giOnsiYWN0aXZlIjp0cnVlfX1dfX0=",
+                    "operationSemantics": {
+                      "impact": "ADDITIVE",
+                      "reason": "creates a namespace that does not exist",
+                      "access": "UNCHANGED",
+                      "accessReason": "MongoDB collection, index and view metadata grants no privileges"
+                    }
+                  },
+                  "role": "STATEMENT"
+                }
+              }
+            ]
+          }
+        },
+        "revert": {
+          "render": {
+            "engine": "mongodb",
+            "changes": [
+              {
+                "id": "0.0 dropView",
+                "object": {
+                  "engine": "mongodb",
+                  "kind": "ptah.run/mongodb/view",
+                  "name": "conformance_view"
+                },
+                "native": {
+                  "value": {
+                    "id": "0.0 dropView",
+                    "value": {
+                      "providerId": "github.com/stokaro/ptah-mongodb-plugin",
+                      "kind": "ptah.run/mongodb/view",
+                      "schemaVersion": 1,
+                      "encoding": "bson",
+                      "owner": {
+                        "engine": "mongodb",
+                        "kind": "ptah.run/mongodb/view",
+                        "name": "conformance_view"
+                      },
+                      "payload": "mQAAAAJvcAAJAAAAZHJvcFZpZXcAAmNvbGxlY3Rpb24AEQAAAGNvbmZvcm1hbmNlX3ZpZXcAA2V4cGVjdABaAAAAA3ZpZXcATwAAAAJ2aWV3T24AEQAAAGNvbmZvcm1hbmNlX2Jhc2UABHBpcGVsaW5lACMAAAADMAAbAAAAAyRtYXRjaAAOAAAACGFjdGl2ZQABAAAAAAAA",
+                      "definitionSha256": "7d123bcd0fad16b6d4f85b4fd79bad6dd6a407a8c75fc376280354183ed6e620"
+                    },
+                    "normalizedOwner": {
+                      "engine": "mongodb",
+                      "kind": "ptah.run/mongodb/view",
+                      "name": "conformance_view"
+                    },
+                    "canonicalFormat": "ptah.run/mongodb/view/operation-v1",
+                    "canonicalProjection": "eyJvcCI6ImRyb3BWaWV3IiwiY29sbGVjdGlvbiI6ImNvbmZvcm1hbmNlX3ZpZXciLCJleHBlY3QiOnsidmlldyI6eyJ2aWV3T24iOiJjb25mb3JtYW5jZV9iYXNlIiwicGlwZWxpbmUiOlt7IiRtYXRjaCI6eyJhY3RpdmUiOnRydWV9fV19fX0=",
+                    "operationSemantics": {
+                      "impact": "BEHAVIORAL",
+                      "reason": "readers of the view lose it; a view holds no documents",
+                      "access": "UNCHANGED",
+                      "accessReason": "MongoDB collection, index and view metadata grants no privileges"
+                    }
+                  },
+                  "role": "STATEMENT"
+                }
+              }
+            ]
+          }
+        }
+      }
+    ],
+    "refused": [
+      {
+        "changeId": "0",
+        "native": {
+          "providerId": "github.com/stokaro/ptah-mongodb-plugin",
+          "kind": "ptah.run/mongodb/view",
+          "schemaVersion": 1,
+          "encoding": "bson",
+          "owner": {
+            "engine": "mongodb",
+            "kind": "ptah.run/mongodb/view",
+            "name": "absent_view"
+          },
+          "payload": "lAAAAAJvcAAJAAAAZHJvcFZpZXcAAmNvbGxlY3Rpb24ADAAAAGFic2VudF92aWV3AANleHBlY3QAWgAAAAN2aWV3AE8AAAACdmlld09uABEAAABjb25mb3JtYW5jZV9iYXNlAARwaXBlbGluZQAjAAAAAzAAGwAAAAMkbWF0Y2gADgAAAAhhY3RpdmUAAQAAAAAAAA==",
+          "definitionSha256": "7d123bcd0fad16b6d4f85b4fd79bad6dd6a407a8c75fc376280354183ed6e620"
+        }
+      },
+      {
+        "changeId": "1",
+        "native": {
+          "providerId": "github.com/stokaro/ptah-mongodb-plugin",
+          "kind": "ptah.run/mongodb/document-operation",
+          "schemaVersion": 1,
+          "encoding": "bson",
+          "owner": {
+            "engine": "mongodb",
+            "kind": "ptah.run/mongodb/collection",
+            "name": "absent"
+          },
+          "payload": "QwAAAAJvcAAHAAAAaW5zZXJ0AAJjb2xsZWN0aW9uAAcAAABhYnNlbnQABGRvY3VtZW50cwANAAAAAzAABQAAAAAAAA==",
+          "definitionSha256": "4fc5cb57b350d77257c473b65fc51de69270c6d41a43d5b5e3872f8471727d6d"
+        }
+      }
+    ]
+  },
+  "models": [
+    {
+      "owner": "github.com/stokaro/ptah-mongodb-plugin",
+      "engine": "mongodb",
+      "kind": "ptah.run/mongodb/collection",
+      "representation": "DESIRED",
+      "schema_version": 1,
+      "definition_sha256": "a268aceaca5b9d2edc37fb37c7982c18a56475484aff8d4d94d78d2c0abcc389"
+    },
+    {
+      "owner": "github.com/stokaro/ptah-mongodb-plugin",
+      "engine": "mongodb",
+      "kind": "ptah.run/mongodb/collection",
+      "representation": "OBSERVED",
+      "schema_version": 1,
+      "definition_sha256": "33465a7aeb5d0671b7111047c5075f6c938eaa049526c6d9a8d5e83fc533f096"
+    },
+    {
+      "owner": "github.com/stokaro/ptah-mongodb-plugin",
+      "engine": "mongodb",
+      "kind": "ptah.run/mongodb/index",
+      "representation": "DESIRED",
+      "schema_version": 1,
+      "definition_sha256": "e017d63c3e4627b8b63a2de084f9d60bb50d583c6a3507a11ae588c8055bb30f"
+    },
+    {
+      "owner": "github.com/stokaro/ptah-mongodb-plugin",
+      "engine": "mongodb",
+      "kind": "ptah.run/mongodb/index",
+      "representation": "OBSERVED",
+      "schema_version": 1,
+      "definition_sha256": "160502f86395a00cb52c602988971a07cef9d1fe716020df245b2ba6e5b052f3"
+    },
+    {
+      "owner": "github.com/stokaro/ptah-mongodb-plugin",
+      "engine": "mongodb",
+      "kind": "ptah.run/mongodb/view",
+      "representation": "DESIRED",
+      "schema_version": 1,
+      "definition_sha256": "afada9744a48ad0231c92503ab365eddc6a03c3e7dac80739fedeb9d3abd3fe7"
+    },
+    {
+      "owner": "github.com/stokaro/ptah-mongodb-plugin",
+      "engine": "mongodb",
+      "kind": "ptah.run/mongodb/view",
+      "representation": "OBSERVED",
+      "schema_version": 1,
+      "definition_sha256": "ec14a92f7b852cd5bc199e94d480d0f66e9d3f2b5a3e4a16aa9e402bcee546e3"
+    }
+  ]
+}

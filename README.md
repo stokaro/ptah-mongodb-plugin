@@ -57,12 +57,15 @@ shasum -a 256 bin/ptah-plugin-mongodb
 ```
 
 The SDK's conformance suite checks the provider as a host that requires
-inspection, rendering and execution, its default:
+inspection, rendering and execution, its default. `conformance/fixtures.json`
+holds the offline calls it sends, each answered or refused as the file says,
+the model identities of earlier releases, and the changes of the live part:
 
 ```sh
 go run ptah.run/provider-sdk/cmd/ptah-provider-conformance@v0.52.0 \
   -executable bin/ptah-plugin-mongodb \
-  -provider-id github.com/stokaro/ptah-mongodb-plugin
+  -provider-id github.com/stokaro/ptah-mongodb-plugin \
+  -fixtures conformance/fixtures.json
 ```
 
 With `PTAH_CONFORMANCE_ADDRESS` set to the address of a database the suite

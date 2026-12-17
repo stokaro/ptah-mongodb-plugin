@@ -55,8 +55,17 @@ jobs:
 
       # The suite's default -require is what Ptah at contract 26.8 requires of
       # every provider: schema.inspect, schema.render and units.execute.
+      # conformance/fixtures.json holds the offline calls the suite sends,
+      # each answered or refused as it states, and the model identities of
+      # earlier releases, which must still read. The credential address is
+      # resolved offline; no reply may quote the canary it carries.
       - name: Check the built provider against the contract
-        run: go run ptah.run/provider-sdk/cmd/ptah-provider-conformance@v0.52.0 -executable bin/ptah-plugin-mongodb -provider-id github.com/stokaro/ptah-mongodb-plugin
+        env:
+          PTAH_CONFORMANCE_CREDENTIAL_ADDRESS: mongodb://conformance:ptah-conformance-canary-3f9c1a@127.0.0.1:1/app
+        run: >-
+          go run ptah.run/provider-sdk/cmd/ptah-provider-conformance@v0.52.0
+          -executable bin/ptah-plugin-mongodb -provider-id github.com/stokaro/ptah-mongodb-plugin
+          -fixtures conformance/fixtures.json
 
       - name: Test the built provider
         env:
@@ -161,8 +170,17 @@ jobs:
 
       # The suite's default -require is what Ptah at contract 26.8 requires of
       # every provider: schema.inspect, schema.render and units.execute.
+      # conformance/fixtures.json holds the offline calls the suite sends,
+      # each answered or refused as it states, and the model identities of
+      # earlier releases, which must still read. The credential address is
+      # resolved offline; no reply may quote the canary it carries.
       - name: Check the built provider against the contract
-        run: go run ptah.run/provider-sdk/cmd/ptah-provider-conformance@v0.52.0 -executable bin/ptah-plugin-mongodb -provider-id github.com/stokaro/ptah-mongodb-plugin
+        env:
+          PTAH_CONFORMANCE_CREDENTIAL_ADDRESS: mongodb://conformance:ptah-conformance-canary-3f9c1a@127.0.0.1:1/app
+        run: >-
+          go run ptah.run/provider-sdk/cmd/ptah-provider-conformance@v0.52.0
+          -executable bin/ptah-plugin-mongodb -provider-id github.com/stokaro/ptah-mongodb-plugin
+          -fixtures conformance/fixtures.json
 
       - name: Test the built provider
         env:

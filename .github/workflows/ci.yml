@@ -33,6 +33,16 @@ jobs:
       # The subprocess tests that need no server.
       - run: go test -race -tags integration ./integration -run 'OfflineSubprocess' -count=1
       - run: CGO_ENABLED=0 go build -o bin/ptah-plugin-mongodb ./cmd/ptah-plugin-mongodb
+      # The release runs the same check on the binary it publishes; here a
+      # change that breaks a call of conformance/fixtures.json shows on its
+      # pull request.
+      - name: Conformance with the recorded calls
+        env:
+          PTAH_CONFORMANCE_CREDENTIAL_ADDRESS: mongodb://conformance:ptah-conformance-canary-3f9c1a@127.0.0.1:1/app
+        run: >-
+          go run ptah.run/provider-sdk/cmd/ptah-provider-conformance@v0.52.0
+          -executable bin/ptah-plugin-mongodb -provider-id github.com/stokaro/ptah-mongodb-plugin
+          -fixtures conformance/fixtures.json
   # The host's lint contract: qtlint, nolintguard and golangci-lint over both
   # build contours, and the declarative-test baseline. A file behind the
   # integration tag is outside the default build, so only the second run of
