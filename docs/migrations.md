@@ -62,7 +62,7 @@ An operation of a plan also expects the UUID of each collection the plan
 read. `ptah schema apply`, and a saved plan applied later, never run a unit on
 a collection that was dropped and created again under the same name, even
 with the same definition. A command on an existing collection carries a UUID
-as `collectionUUID`: the plan's, or the one the provider read just before the
+as `collectionUUID`: the plan's, or the one the provider read immediately before the
 command, so the server refuses the command when the collection is replaced
 between the check and the command.
 
@@ -236,7 +236,7 @@ collection's options, the index's specification or the view's definition the
 plan read, and a creation expects the name to be free, which the server
 checks. On a database that has drifted from the version the file expects, the
 first unit that finds another definition is `NOT_APPLIED`, and nothing after
-it runs. The command still carries the UUID the provider read just before
+it runs. The command still carries the UUID the provider read immediately before
 it.
 
 When Ptah writes a migration file, it asks the provider for the file's units
