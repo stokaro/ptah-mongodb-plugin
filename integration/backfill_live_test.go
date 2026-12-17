@@ -124,7 +124,7 @@ func TestBackfill_NonConvergingRefusedOnRerun(t *testing.T) {
 		`checks what it changed and deletes its record from ptah.checkpoints`)
 	c.Assert(touched > 0 && touched < 2000, qt.IsTrue, qt.Commentf("%d documents", touched))
 	c.Assert(second.Outcome, qt.Equals, protocol.Execution_NOT_APPLIED)
-	c.Assert(second.Reason, qt.Matches, `an earlier run of this unit has no confirmed outcome, so it is not run again: .*`)
+	c.Assert(second.Reason, qt.Equals, "an earlier run of this unit has no confirmed outcome, so it is not run again: check what it changed, then delete its record from ptah.checkpoints")
 	c.Assert(server.count(c, database, "users", bson.D{{Key: "hits", Value: bson.D{{Key: "$exists", Value: true}}}}), qt.Equals, touched)
 	c.Assert(server.count(c, database, "users", bson.D{{Key: "hits", Value: 2}}), qt.Equals, int64(0))
 }

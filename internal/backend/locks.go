@@ -45,7 +45,7 @@ type lockHandle struct {
 
 // Reasons a lock receipt gives.
 const (
-	reasonLockHeld      = "another owner holds the lock; the provider never takes over a lock, and a stale owner is removed by an operator as the README says"
+	reasonLockHeld      = "another owner holds the lock, and the provider never takes it over; once that owner no longer runs, an operator deletes the lock document by its _id and owner in ptah.locks"
 	reasonLockLost      = "the lock document is gone or names another owner"
 	reasonLockUnknownID = "the session never acquired the lock with this ID"
 	reasonLockUsed      = "the lock ID was used; a new attempt takes a new ID"

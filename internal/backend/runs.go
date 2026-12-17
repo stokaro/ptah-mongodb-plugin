@@ -65,7 +65,8 @@ func (r *runs) drop(id string, state *runState) {
 // close ends session id: it releases each lock the session holds, owner
 // checked, and drops its transactions, which rolls them back since none
 // wrote anything yet. A lock whose release fails stays held until an
-// operator removes it; the README says how.
+// operator removes it, as docs/usage.md describes under "Recover a stale
+// lock owner".
 func (r *runs) close(ctx context.Context, id string, conn *connect.Conn) {
 	r.mu.Lock()
 	state, ok := r.states[id]

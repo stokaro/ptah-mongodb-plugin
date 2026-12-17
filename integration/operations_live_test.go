@@ -154,11 +154,12 @@ func TestDocumentOperations_Unknown(t *testing.T) {
 	second := executed(c, client, session, update)
 
 	c.Assert(second.Outcome, qt.Equals, protocol.Execution_NOT_APPLIED)
-	c.Assert(second.Reason, qt.Matches, `an earlier run of this unit has no confirmed outcome, so it is not run again: .*`)
+	c.Assert(second.Reason, qt.Equals, "an earlier run of this unit has no confirmed outcome, so it is not run again: check what it changed, then delete its record from ptah.checkpoints")
 	c.Assert(server.count(c, database, "bounded", bson.D{{Key: "n", Value: bson.D{{Key: "$gte", Value: 50}}}}), qt.Equals, int64(0))
 
-	// The recovery the README describes: the operator relaxes the
-	// validator, deletes the record and runs the unit again.
+	// The recovery docs/usage.md describes under "Recover a unit with an
+	// unknown outcome": the operator relaxes the validator, deletes the
+	// record and runs the unit again.
 	server.must(c, database, bson.D{{Key: "collMod", Value: "bounded"}, {Key: "validator", Value: bson.D{}}})
 	_, err := server.client.Database(database).Collection(model.CheckpointCollection).DeleteMany(c.Context(), bson.D{{Key: "changeId", Value: "0"}})
 	c.Assert(err, qt.IsNil)
@@ -188,7 +189,7 @@ func TestDocumentOperations_UnknownInsert(t *testing.T) {
 	c.Assert(first.Outcome, qt.Equals, protocol.Execution_UNKNOWN)
 	c.Assert(first.Reason, qt.Matches, `the write has no confirmed outcome: the server stopped a write of several documents part of the way: a document repeats a unique key; .*`)
 	c.Assert(second.Outcome, qt.Equals, protocol.Execution_NOT_APPLIED)
-	c.Assert(second.Reason, qt.Matches, `an earlier run of this unit has no confirmed outcome, so it is not run again: .*`)
+	c.Assert(second.Reason, qt.Equals, "an earlier run of this unit has no confirmed outcome, so it is not run again: check what it changed, then delete its record from ptah.checkpoints")
 	c.Assert(server.count(c, database, "users", bson.D{}), qt.Equals, int64(2))
 }
 

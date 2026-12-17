@@ -17,7 +17,8 @@ import (
 
 // A lock whose owner stopped answering is not taken over: another process
 // finds it busy for as long as it is there. Once an operator removes it by
-// its name and owner token, as the README describes, the other process
+// its name and owner token, as docs/usage.md describes under "Recover a
+// stale lock owner", the other process
 // takes it, and the former owner, resumed, finds its lock lost: its release
 // deletes nothing and it runs nothing more.
 func TestLocks_PausedOwner(t *testing.T) {

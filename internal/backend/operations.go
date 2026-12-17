@@ -23,7 +23,7 @@ const bookkeepingTimeout = 30 * time.Second
 // reasonEarlierRun refuses a unit an earlier run left without a confirmed
 // outcome. It is the only reason a write is not run again.
 const reasonEarlierRun = "an earlier run of this unit has no confirmed outcome, so it is not run again: check what it changed, " +
-	"then delete its record from ptah.checkpoints, as the README describes"
+	"then delete its record from ptah.checkpoints"
 
 // reasonRecordStays ends the reason of a write whose outcome is unknown.
 const reasonRecordStays = "its record stays in ptah.checkpoints, and a rerun is refused until an operator checks what it changed and deletes the record"

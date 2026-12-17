@@ -49,7 +49,7 @@ func (s server) lockDocument(c *qt.C, database string) bson.Raw {
 
 var (
 	acquired = receipt{Outcome: protocol.LockResult_ACQUIRED}
-	busy     = receipt{Outcome: protocol.LockResult_BUSY, Reason: "another owner holds the lock; the provider never takes over a lock, and a stale owner is removed by an operator as the README says"}
+	busy     = receipt{Outcome: protocol.LockResult_BUSY, Reason: "another owner holds the lock, and the provider never takes it over; once that owner no longer runs, an operator deletes the lock document by its _id and owner in ptah.locks"}
 	released = receipt{Outcome: protocol.LockResult_RELEASED}
 	lost     = receipt{Outcome: protocol.LockResult_LOST, Reason: "the lock document is gone or names another owner"}
 )
