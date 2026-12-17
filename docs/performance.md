@@ -104,16 +104,17 @@ and backfills a field on all of them. It ran with a batch size of 500 and of
 | `update` on the collection | 4 | 8 | one per batch |
 | `update` on `ptah.checkpoints` | 4 | 8 | one per batch, saving its progress |
 | `insert` on the collection | 1 | 1 | one per insert unit, of up to 10000 documents |
-| `aggregate` on the collection | 1 | 1 | one count when the backfill converges |
+| `aggregate` on the collection | 5 | 9 | one count per batch, checking that the batch left no document matching the filter, and one when the loop ends |
 | the history in `ptah.history` | 27 | 27 | the migration, not its batches |
 | the unit records in `ptah.checkpoints` | 7 | 7 | the units, not their batches |
 | `listCollections` | 26 | 26 | the units, not their batches |
 | `buildInfo` | 5 | 5 | the sessions |
 | lock checks | 16 to 18 | 21 | one per batch and unit, and one each second |
 
-A batch costs four commands: the `find` that selects its `_id`s, the `update`
-that changes them, the `update` that saves its progress, and the lock check
-before it. A batch moves at most `batchSize` documents, at most 10000, so a
+A batch of a converging backfill costs five commands: the `find` that
+selects its `_id`s, the `update` that changes them, the count that checks
+none of them still matches the filter, the `update` that saves its progress,
+and the lock check before it. A batch moves at most `batchSize` documents, at most 10000, so a
 backfill's commands grow with the number of documents divided by the batch
 size and never hold more than one batch in one command.
 

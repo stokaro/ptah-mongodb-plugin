@@ -162,13 +162,15 @@ func TestHostCommandCounts(t *testing.T) {
 
 // backfillCommands are the commands of the backfill migration when its
 // backfill runs in batches. Each batch selects its _ids with a find, updates
-// them with one update, and saves its progress in ptah.checkpoints; the last
-// selection finds nothing, and one aggregate counts what still matches.
+// them with one update, counts with an aggregate whether any of them still
+// matches the filter, since the backfill declares converges, and saves its
+// progress in ptah.checkpoints; the last selection finds nothing, and one
+// more aggregate counts what still matches the filter.
 // Everything else is the same whatever the number of batches: the history,
 // the lock, the checkpoint of each unit and the insert of the documents.
 func backfillCommands(batches int) map[string]int {
 	return map[string]int{
-		"find": batches + 1, "update": batches, "update ptah.checkpoints": batches, "aggregate": 1, "insert": 1,
+		"find": batches + 1, "update": batches, "update ptah.checkpoints": batches, "aggregate": batches + 1, "insert": 1,
 		"buildInfo": 5, "listCollections": 26,
 		"create ptah.history": 1, "find ptah.history": 19, "insert ptah.history": 1, "update ptah.history": 6,
 		"insert ptah.locks": 1, "delete ptah.locks": 1,
