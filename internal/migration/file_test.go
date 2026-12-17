@@ -38,22 +38,22 @@ func split(c *qt.C, body string) *protocol.MigrationSplit {
 	return result
 }
 
-// readmeExample returns the example file README.md shows.
-func readmeExample(c *qt.C) string {
-	readme, err := os.ReadFile("../../README.md")
+// docsExample returns the example file docs/migrations.md shows.
+func docsExample(c *qt.C) string {
+	page, err := os.ReadFile("../../docs/migrations.md")
 	c.Assert(err, qt.IsNil)
-	_, after, found := strings.Cut(string(readme), "<!-- example: 20260101000000_plans.up.mongodb.json -->\n```json\n")
+	_, after, found := strings.Cut(string(page), "<!-- example: 1767225600_plans.up.mongodb.json -->\n```json\n")
 	c.Assert(found, qt.IsTrue)
 	body, _, found := strings.Cut(after, "```\n")
 	c.Assert(found, qt.IsTrue)
 	return body
 }
 
-// The README's example splits into its units, each running outside a
+// The documented example splits into its units, each running outside a
 // transaction, each with its exact text as source.
 func TestSplit_HappyPath(t *testing.T) {
 	c := testcheck.New(t)
-	body := readmeExample(c)
+	body := docsExample(c)
 	result := split(c, body)
 	c.Assert(result.GetRefusal(), qt.IsNil)
 	c.Assert(result.GetUnits(), qt.HasLen, 6)
@@ -218,12 +218,12 @@ func TestEncode_HappyPath(t *testing.T) {
 	c.Assert(result.GetUnits()[0].GetSource(), qt.Equals, `{"op":"insert","collection":"plans","documents":[{"_id":"free"}]}`)
 }
 
-// The units of the README's example encode to a body that splits back to
+// The units of the documented example encode to a body that splits back to
 // them.
-func TestEncode_HappyPath_ReadmeExample(t *testing.T) {
+func TestEncode_HappyPath_DocsExample(t *testing.T) {
 	c := testcheck.New(t)
 	units := make([]*protocol.Unit, 0, 6)
-	for i, unit := range split(c, readmeExample(c)).GetUnits() {
+	for i, unit := range split(c, docsExample(c)).GetUnits() {
 		units = append(units, &protocol.Unit{ChangeId: string(rune('a' + i)), Body: &protocol.Unit_Native{Native: unit.GetNative()}})
 	}
 	request := encodeRequest(protocol.EncodeMigrationRequest_UP, units...)
