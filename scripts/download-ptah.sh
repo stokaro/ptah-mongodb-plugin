@@ -49,10 +49,14 @@ if [[ -z "$want" ]]; then
 	printf 'checksums.txt of Ptah %s lists no %s\n' "$tag" "$archive" >&2
 	exit 1
 fi
+# The archive is read from standard input. Given a file name that holds a
+# backslash, as a Windows runner's temporary directory does, GNU sha256sum
+# escapes the name and starts its line with a backslash, which would become
+# part of the digest read here.
 if command -v sha256sum >/dev/null; then
-	got=$(sha256sum "$dir/$archive" | awk '{ print $1 }')
+	got=$(sha256sum <"$dir/$archive" | awk '{ print $1 }')
 else
-	got=$(shasum -a 256 "$dir/$archive" | awk '{ print $1 }')
+	got=$(shasum -a 256 <"$dir/$archive" | awk '{ print $1 }')
 fi
 if [[ "$got" != "$want" ]]; then
 	printf '%s has digest %s; checksums.txt of Ptah %s lists %s\n' "$archive" "$got" "$tag" "$want" >&2
