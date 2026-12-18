@@ -13,21 +13,4 @@ set -eu
 image=$1
 port=$2
 docker run -d --name mongodb-rs -p "$port:$port" "$image" mongod --replSet rs0 --bind_ip_all --port "$port" >/dev/null
-ping() {
-	docker exec mongodb-rs mongosh --quiet --port "$port" --eval "$1"
-}
-for _ in $(seq 60); do
-	if ping 'db.runCommand({ping: 1}).ok' >/dev/null 2>&1; then
-		break
-	fi
-	sleep 2
-done
-ping "rs.initiate({_id: 'rs0', members: [{_id: 0, host: '127.0.0.1:$port'}]}).ok" >/dev/null
-for _ in $(seq 60); do
-	if [ "$(ping 'db.hello().isWritablePrimary')" = true ]; then
-		exit 0
-	fi
-	sleep 2
-done
-echo "the replica set elected no primary" >&2
-exit 1
+sh "$(dirname "$0")/initiate-replica-set.sh" mongodb-rs "$port" rs0
