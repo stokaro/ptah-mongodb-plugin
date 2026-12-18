@@ -6,7 +6,7 @@ talks to it over the experimental provider protocol
 ([Ptah #4204](https://github.com/stokaro/ptah/issues/4204)). The design is
 [Ptah #4205](https://github.com/stokaro/ptah/issues/4205).
 
-**Status: third slice.** The provider runs the schema workflow: a schema
+**Status: experimental.** The provider runs the schema workflow: a schema
 declared in HCL is compared with the inspected database, planned as typed
 MongoDB operations with their effects, rendered as native units and executed,
 and a live database exports back to HCL. For versioned migrations it keeps the
