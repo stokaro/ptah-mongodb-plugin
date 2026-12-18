@@ -1,0 +1,4 @@
+# Every text file is checked out with LF line endings on every platform. The
+# golden files, the conformance fixtures and the guides are compared byte for
+# byte, and a CRLF checkout on Windows would change each of them.
+* text=auto eol=lf
