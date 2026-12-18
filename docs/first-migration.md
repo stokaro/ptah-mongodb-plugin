@@ -112,7 +112,10 @@ never documents.
 A schema difference says nothing about documents, so Ptah never generates a
 document operation. You write it. Save this file as
 `migrations/2000000000_seed_plans.up.mongodb.json`. Its version sorts after
-the generated file's, so it runs second:
+the generated file's, so it runs second. For a file of your own outside this
+guide, take the current Unix time, `date +%s`, as Ptah does for the files it
+writes. `ptah migrations create` writes empty SQL files only, so a file of
+this format is named by hand:
 
 <!-- guide: file migrations/2000000000_seed_plans.up.mongodb.json -->
 ```json
