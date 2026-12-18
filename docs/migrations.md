@@ -34,15 +34,14 @@ sidebar:
 
 A MongoDB change runs as MongoDB commands, one command per unit, outside any
 transaction. `ptah schema apply` runs the units a plan renders, and
-`ptah migrations up` and `down` run the units of a migration file. Both go
-through one executor, so they share the refusals and the outcomes on this page.
-`ptah migrations up` runs a file's units one by one under `--tx-mode file`, the
-default, as it does under `none`, and refuses `--tx-mode all`: MongoDB commits
-each command as it runs, so no run can roll back every file as one.
-Ptah's [apply reference](https://docs.ptah.run/edge/versioned/apply/)
-describes a migration run for every engine; this page says what is particular
-to MongoDB. [MongoDB document operations](document-operations.md) lists the
-units you write to change documents.
+`ptah migrations up` and `down` run the units of a migration file, through one
+executor with the refusals and outcomes on this page. `ptah migrations up`
+refuses `--tx-mode all`, which would roll back every file as one, and runs
+`file`, the default, as `none`. Ptah's
+[apply reference](https://docs.ptah.run/edge/versioned/apply/) describes a
+migration run on every engine.
+[MongoDB document operations](document-operations.md) lists the units you
+write to change documents.
 
 ## Planned operations
 
@@ -133,7 +132,7 @@ then cannot be built again.
 
 A migration file of this provider ends in `.mongodb.json`, as in
 `1767225600_plans.up.mongodb.json`. Ptah hashes it byte for byte in `ptah.sum`,
-like any migration file, and the provider splits it into units. The file is
+and the provider splits it into units. The file is
 one document of canonical Extended JSON v2 with three fields:
 
 - `formatVersion`, which is `{"$numberInt": "1"}`;
@@ -208,8 +207,8 @@ When Ptah writes a migration file, the provider renders each operation
 without the UUID, and writes a unit only when it reads back unchanged. An
 operation that would then check nothing, or a unit that still expects a UUID,
 such as one rendered for `ptah schema apply`, is refused by name, and Ptah
-writes no file. A document operation is never generated: write those units
-yourself, in the same file or in one of their own. After you edit a file,
+writes no file. A document operation is never generated; you write it, in the
+same file or another. After you edit a file,
 rewrite `ptah.sum` with `ptah migrations hash`.
 
 The generate options that read or rewrite SQL statements are refused with a
