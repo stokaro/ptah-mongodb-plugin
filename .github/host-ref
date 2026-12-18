@@ -1,6 +1,0 @@
-# The host branch the ref legs of ci.yml build until it merges: Ptah's
-# MongoDB catalog entry, stokaro/ptah#7574, which the guides need to select
-# the provider from a mongodb:// address. Remove this file when that pull
-# request merges; .github/workflows/host-ref.yml fails once no open pull
-# request comes from the branch.
-feat/4205-mongodb-catalog

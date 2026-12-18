@@ -140,11 +140,11 @@ The host tests, `TestHost*` in `integration/host_*_e2e_test.go`, drive a
 `ptah` binary as a user does, against the same servers and with the same
 variables. `PTAH_HOST_TEST_BIN` names the binary by its absolute path; a host
 test without it fails. Each test writes a manifest that pins the provider it
-builds. The host has to speak the provider's contract; until a Ptah release
-does, build it from the branch `.github/host-ref` names:
+builds. The host has to speak the provider's contract, 26.9 or a later 26.x:
+Ptah v0.43.0 or a later release, or a build of Ptah's master:
 
 ```sh
-git clone --branch "$(grep -v '^#' .github/host-ref)" https://github.com/stokaro/ptah ../ptah-host
+git clone https://github.com/stokaro/ptah ../ptah-host
 (cd ../ptah-host && GOWORK=off CGO_ENABLED=0 go build -o "$PWD/ptah" ./cmd/ptah)
 PTAH_HOST_TEST_BIN="$PWD/../ptah-host/ptah" \
 PTAH_MONGODB_TEST_URI='mongodb://root:secret@127.0.0.1:27017/?authSource=admin' \
@@ -154,10 +154,11 @@ PTAH_MONGODB_TEST_LINE=9.0 PTAH_MONGODB_TEST_TOPOLOGY=standalone PTAH_MONGODB_TE
 ```
 
 The host job of `.github/workflows/ci.yml` builds the newest qualifying Ptah
-release, Ptah's master and the `.github/host-ref` branch, and runs the host
-tests on both topologies of both lines. `.github/host-ref` stays while the
-host pull request from that branch is open; `.github/workflows/host-ref.yml`
-fails once none is, and the file has to go.
+release and Ptah's master, and runs the host tests on both topologies of both
+lines. A change that needs an unmerged host change names the host branch in
+`.github/host-ref`; the job then builds that branch too, and
+`.github/workflows/host-ref.yml` fails once no open pull request comes from
+it, so the file goes when the host change merges.
 
 `TestHostGuides` in `integration/host_guides_e2e_test.go` runs the guides in
 `docs/` the same way. It reads the blocks a page marks with a
