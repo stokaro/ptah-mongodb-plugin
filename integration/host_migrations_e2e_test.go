@@ -254,6 +254,27 @@ func TestHostMigrationsAuthored(t *testing.T) {
 	c.Assert(server.revisions(c, database), qt.HasLen, 0)
 }
 
+// MongoDB commits each command as it runs, so no run can roll back every
+// migration file as one: up refuses --tx-mode all before anything changes,
+// and the database keeps its documents and its history.
+func TestHostMigrationsTransactionModeAll_FailurePath(t *testing.T) {
+	c := testcheck.New(t)
+	server := liveServer(c)
+	database, address := server.freshDatabase(c)
+	seedUsers(c, server, database)
+	h := newCLI(c)
+	h.writeMigration(c, "migrations", "plans", plansUp, plansDown)
+
+	refused := h.run(c, h.migrations("up", address, "migrations", "--allow-destructive", "--tx-mode", "all")...)
+
+	c.Assert(refused.code, qt.Not(qt.Equals), 0)
+	c.Assert(refused.stderr, qt.Contains, `tx-mode all is not supported for dialect "mongodb": `+
+		`this target commits schema changes as they run, so a failed migration cannot be rolled back as a unit`)
+	c.Assert(server.documents(c, database, "users"), qt.DeepEquals, seededUsers)
+	c.Assert(server.documents(c, database, "plans"), qt.HasLen, 0)
+	c.Assert(server.revisions(c, database), qt.HasLen, 0)
+}
+
 // A dry run reports what it would run and changes nothing: up runs no unit
 // and records no revision, and down after a real up leaves the migration
 // applied.
