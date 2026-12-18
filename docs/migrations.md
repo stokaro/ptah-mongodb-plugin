@@ -36,6 +36,9 @@ A MongoDB change runs as MongoDB commands, one command per unit, outside any
 transaction. `ptah schema apply` runs the units a plan renders, and
 `ptah migrations up` and `down` run the units of a migration file. Both go
 through one executor, so they share the refusals and the outcomes on this page.
+`ptah migrations up` runs a file's units one by one under `--tx-mode file`, the
+default, as it does under `none`, and refuses `--tx-mode all`: MongoDB commits
+each command as it runs, so no run can roll back every file as one.
 Ptah's [apply reference](https://docs.ptah.run/edge/versioned/apply/)
 describes a migration run for every engine; this page says what is particular
 to MongoDB. [MongoDB document operations](document-operations.md) lists the

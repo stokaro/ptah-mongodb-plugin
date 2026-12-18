@@ -280,8 +280,10 @@ standalone server and on a replica set. When Ptah asks for a transaction over
 the history, the provider gives it one of its own: the commit replaces the
 document only while nobody changed it since Ptah read it. That is not a
 MongoDB transaction, and it never covers the units of a migration. So
-`ptah migrations up` runs each file without a transaction whatever
-`--tx-mode` says, and `ptah schema apply` asks for `--tx-mode none`.
+`ptah migrations up` runs the units of each file one by one under
+`--tx-mode file`, the default, as it does under `none`, and refuses
+`--tx-mode all`, which would roll back every file as one. `ptah schema apply`
+asks for `--tx-mode none`.
 
 [Migrations on MongoDB](migrations.md#outcomes-and-what-a-rerun-does) lists
 every outcome, and
