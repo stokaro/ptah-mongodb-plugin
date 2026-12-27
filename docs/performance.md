@@ -11,7 +11,7 @@ sourceOfTruth:
   - internal/inspect/inspect.go
   - internal/backend/backfill.go
   - stokaro/ptah#4205
-lastVerified: "2026-12-17"
+lastVerified: "2026-12-27"
 evidence:
   - integration/host_commands_e2e_test.go
 generated: false
@@ -105,11 +105,11 @@ and backfills a field on all of them. It ran with a batch size of 500 and of
 | `update` on `ptah.checkpoints` | 4 | 8 | one per batch, saving its progress |
 | `insert` on the collection | 1 | 1 | one per insert unit, of up to 10000 documents |
 | `aggregate` on the collection | 5 | 9 | one count per batch, checking that the batch left no document matching the filter, and one when the loop ends |
-| the history in `ptah.history` | 27 | 27 | the migration, not its batches |
+| the history in `ptah.history` | 24 | 24 | the units, not their batches |
 | the unit records in `ptah.checkpoints` | 7 | 7 | the units, not their batches |
-| `listCollections` | 26 | 26 | the units, not their batches |
+| `listCollections` | 24 | 24 | the units, not their batches |
 | `buildInfo` | 5 | 5 | the sessions |
-| lock checks | 16 to 18 | 21 | one per batch and unit, and one each second |
+| lock checks | 13 | 17 | one per batch and unit, and one each second |
 
 A batch of a converging backfill costs five commands: the `find` that
 selects its `_id`s, the `update` that changes them, the count that checks
@@ -117,6 +117,10 @@ none of them still matches the filter, the `update` that saves its progress,
 and the lock check before it. A batch moves at most `batchSize` documents, at most 10000, so a
 backfill's commands grow with the number of documents divided by the batch
 size and never hold more than one batch in one command.
+
+Ptah writes the history before each unit and after the last one. The write
+before a unit also records that the unit before it is done. These counts are
+those of Ptah v0.47.2.
 
 Lock checks are a `find` on `ptah.locks`. The provider checks the lock before
 each unit, each batch and each history write, and Ptah checks it once a
