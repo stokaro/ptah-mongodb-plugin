@@ -171,8 +171,8 @@ func TestHostCommandCounts(t *testing.T) {
 func backfillCommands(batches int) map[string]int {
 	return map[string]int{
 		"find": batches + 1, "update": batches, "update ptah.checkpoints": batches, "aggregate": batches + 1, "insert": 1,
-		"buildInfo": 5, "listCollections": 26,
-		"create ptah.history": 1, "find ptah.history": 19, "insert ptah.history": 1, "update ptah.history": 6,
+		"buildInfo": 5, "listCollections": 24,
+		"create ptah.history": 1, "find ptah.history": 17, "insert ptah.history": 1, "update ptah.history": 5,
 		"insert ptah.locks": 1, "delete ptah.locks": 1,
 		"create ptah.checkpoints": 1, "find ptah.checkpoints": 2, "insert ptah.checkpoints": 2, "delete ptah.checkpoints": 2,
 	}
